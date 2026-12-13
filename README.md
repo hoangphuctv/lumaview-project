@@ -11,8 +11,13 @@ Hỗ trợ:
 - Gallery bằng phím `` ` `` với thumbnail chỉ tải trong vùng hiển thị
 - Zoom bằng phím hoặc chuột
 - `I`: hiển thị/ẩn thông tin ảnh trên tiêu đề cửa sổ
+- `R` / `L`: xoay ảnh 90° theo chiều kim đồng hồ / ngược chiều kim đồng hồ
+- `S`: lưu bản xoay thành ảnh PNG mới trong cùng thư mục
+- `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
+- `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
 - Fullscreen
 - Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
+- Ảnh hỏng hoặc không thể đọc được hiển thị lỗi trên tiêu đề thay vì làm ứng dụng crash
 
 Phím tắt:
 - `` ` ``: mở/đóng gallery
@@ -24,6 +29,9 @@ Phím tắt:
 - `Escape`: đóng gallery, thoát fullscreen hoặc thoát ứng dụng
 - `+` / `-`: zoom
 - `0`: reset zoom
+- `R` / `L`: xoay ảnh
+- `S`: lưu ảnh đã xoay
+- `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
 
 Công nghệ chính:
 - Rust

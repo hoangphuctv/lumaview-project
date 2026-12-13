@@ -45,12 +45,11 @@ impl Default for Config {
 
 fn load_config() -> Config {
     let path = config_path();
-    if path.exists() {
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(config) = serde_json::from_str::<Config>(&content) {
-                return config;
-            }
-        }
+    if path.exists()
+        && let Ok(content) = fs::read_to_string(&path)
+        && let Ok(config) = serde_json::from_str::<Config>(&content)
+    {
+        return config;
     }
     Config::default()
 }
@@ -181,6 +180,7 @@ struct App {
     preload_tx: mpsc::SyncSender<PathBuf>,
     preload_rx: mpsc::Receiver<(PathBuf, Result<image::DynamicImage, String>)>,
     preload_pending: HashSet<PathBuf>,
+    load_error: Option<String>,
 }
 
 impl App {
@@ -236,6 +236,7 @@ impl App {
             preload_tx,
             preload_rx,
             preload_pending: HashSet::new(),
+            load_error: None,
         }
     }
 
@@ -251,6 +252,11 @@ impl App {
         let Some(window) = self.window else {
             return;
         };
+
+        if let Some(error) = &self.load_error {
+            window.set_title(&format!("{error} - XemAnh2"));
+            return;
+        }
 
         if !self.show_info {
             window.set_title("XemAnh2");
@@ -487,11 +493,10 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == winit::event::MouseButton::Left {
                     if self.gallery_mode {
-                        if state == winit::event::ElementState::Pressed {
-                            if let Some(index) = self.gallery_index_at(self.cursor_x, self.cursor_y)
-                            {
-                                self.open_gallery_index(index);
-                            }
+                        if state == winit::event::ElementState::Pressed
+                            && let Some(index) = self.gallery_index_at(self.cursor_x, self.cursor_y)
+                        {
+                            self.open_gallery_index(index);
                         }
                         return;
                     }

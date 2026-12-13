@@ -217,6 +217,7 @@ end try"#,
         }
 
         let image_path = PathBuf::from(path);
+        self.load_error = None;
         self.recent_images.retain(|recent| recent != &image_path);
         self.recent_images.insert(0, image_path.clone());
         self.recent_images.truncate(20);
@@ -238,26 +239,38 @@ end try"#,
             .map(|ext| ext.eq_ignore_ascii_case("gif"))
             .unwrap_or(false)
         {
-            let file = File::open(&image_path)
-                .unwrap_or_else(|e| panic!("failed to open image '{path}': {e}"));
-            let decoder = image::codecs::gif::GifDecoder::new(BufReader::new(file))
-                .unwrap_or_else(|e| panic!("failed to decode gif '{path}': {e}"));
+            let file = match File::open(&image_path) {
+                Ok(file) => file,
+                Err(error) => {
+                    self.set_load_error(path, format!("Cannot open image: {error}"));
+                    return;
+                }
+            };
+            let decoder = match image::codecs::gif::GifDecoder::new(BufReader::new(file)) {
+                Ok(decoder) => decoder,
+                Err(error) => {
+                    self.set_load_error(path, format!("Cannot decode GIF: {error}"));
+                    return;
+                }
+            };
 
-            let frames = decoder
-                .into_frames()
-                .collect_frames()
-                .unwrap_or_else(|e| panic!("failed to decode gif frames '{path}': {e}"));
+            let frames = match decoder.into_frames().collect_frames() {
+                Ok(frames) => frames,
+                Err(error) => {
+                    self.set_load_error(path, format!("Cannot decode GIF frames: {error}"));
+                    return;
+                }
+            };
 
             if frames.is_empty() {
-                panic!("gif '{path}' contains no frames");
+                self.set_load_error(path, "GIF contains no frames".to_string());
+                return;
             }
 
             for frame in frames {
                 let delay = frame.delay().numer_denom_ms();
-                let delay = Duration::from_millis(
-                    ((delay.0 as u64) + (delay.1 as u64) - 1) / delay.1 as u64,
-                )
-                .max(Duration::from_millis(10));
+                let delay = Duration::from_millis((delay.0 as u64).div_ceil(delay.1 as u64))
+                    .max(Duration::from_millis(10));
                 self.gif_delays.push(delay);
                 self.gif_frames
                     .push(image::DynamicImage::ImageRgba8(frame.into_buffer()));
@@ -287,10 +300,15 @@ end try"#,
             self.decoded_cache_order.push_back(image_path.clone());
             image
         } else {
-            let image = image::ImageReader::open(&image_path)
-                .unwrap_or_else(|e| panic!("failed to open image '{path}': {e}"))
-                .decode()
-                .unwrap_or_else(|e| panic!("failed to decode image '{path}': {e}"));
+            let image = match image::ImageReader::open(&image_path)
+                .and_then(|reader| reader.decode().map_err(std::io::Error::other))
+            {
+                Ok(image) => image,
+                Err(error) => {
+                    self.set_load_error(path, format!("Cannot load image: {error}"));
+                    return;
+                }
+            };
             let image = Arc::new(image);
             self.cache_decoded_image(image_path.clone(), Arc::clone(&image));
             image
@@ -308,6 +326,18 @@ end try"#,
         self.image = Some(image);
         self.update_window_title();
         self.queue_preloads();
+    }
+
+    fn set_load_error(&mut self, path: &str, reason: String) {
+        self.image = None;
+        self.load_error = Some(format!("{}: {}", Path::new(path).display(), reason));
+        if self.verbose {
+            debug_log(format!("[DEBUG] image load failed: {path}: {reason}"));
+        }
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
     }
 
     fn cache_decoded_image(&mut self, path: PathBuf, image: Arc<image::DynamicImage>) {

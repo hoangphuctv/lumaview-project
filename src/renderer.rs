@@ -178,6 +178,7 @@ impl App {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_rect(
     buffer: &mut [u32],
     width: u32,
@@ -246,6 +247,7 @@ fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: 
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_image(
     window: &Window,
     surface: &mut Surface<&Window, &Window>,

@@ -256,12 +256,12 @@ impl App {
 
             decoded += 1;
 
-            if let Ok(reader) = image::ImageReader::open(&path) {
-                if let Ok(image) = reader.decode() {
-                    self.gallery_thumbnails
-                        .insert(path, image.thumbnail(width, height).to_rgba8());
-                    needs_redraw = true;
-                }
+            if let Ok(reader) = image::ImageReader::open(&path)
+                && let Ok(image) = reader.decode()
+            {
+                self.gallery_thumbnails
+                    .insert(path, image.thumbnail(width, height).to_rgba8());
+                needs_redraw = true;
             }
         }
 

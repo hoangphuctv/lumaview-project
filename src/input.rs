@@ -61,10 +61,8 @@ impl App {
                         self.select_gallery_index(0);
                     }
                 }
-                KeyCode::End => {
-                    if !self.images.is_empty() {
-                        self.select_gallery_index(self.images.len() - 1);
-                    }
+                KeyCode::End if !self.images.is_empty() => {
+                    self.select_gallery_index(self.images.len() - 1);
                 }
                 _ => {}
             }
@@ -131,15 +129,13 @@ impl App {
                     }
                 }
             }
-            KeyCode::End => {
-                if !self.images.is_empty() {
-                    self.image_index = self.images.len() - 1;
-                    let path = self.images[self.image_index].clone();
-                    self.load_image(path.to_string_lossy().as_ref());
+            KeyCode::End if !self.images.is_empty() => {
+                self.image_index = self.images.len() - 1;
+                let path = self.images[self.image_index].clone();
+                self.load_image(path.to_string_lossy().as_ref());
 
-                    if let Some(window) = self.window {
-                        window.request_redraw();
-                    }
+                if let Some(window) = self.window {
+                    window.request_redraw();
                 }
             }
             _ => {}
