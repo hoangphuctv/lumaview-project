@@ -2,12 +2,12 @@
 
 use softbuffer::{Context, Surface};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet, VecDeque},
     env, fs,
     fs::OpenOptions,
     io::Write,
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use winit::{
@@ -145,7 +145,7 @@ struct App {
     window: Option<&'static Window>,
     surface: Option<Surface<&'static Window, &'static Window>>,
     surface_size: Option<(u32, u32)>,
-    image: Option<image::DynamicImage>,
+    image: Option<Arc<image::DynamicImage>>,
     modifiers: Modifiers,
     render_rgba: Option<image::RgbaImage>,
     render_rgba_rotation: i32,
@@ -176,10 +176,26 @@ struct App {
     gallery_scroll: f64,
     gallery_thumbnails: HashMap<PathBuf, image::RgbaImage>,
     recent_images: Vec<PathBuf>,
+    decoded_cache: HashMap<PathBuf, Arc<image::DynamicImage>>,
+    decoded_cache_order: VecDeque<PathBuf>,
+    preload_tx: mpsc::SyncSender<PathBuf>,
+    preload_rx: mpsc::Receiver<(PathBuf, Result<image::DynamicImage, String>)>,
+    preload_pending: HashSet<PathBuf>,
 }
 
 impl App {
     fn new() -> Self {
+        let (preload_tx, preload_jobs) = mpsc::sync_channel(2);
+        let (preload_results, preload_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(path) = preload_jobs.recv() {
+                let result = image::ImageReader::open(&path)
+                    .map_err(|error| error.to_string())
+                    .and_then(|reader| reader.decode().map_err(|error| error.to_string()));
+                let _ = preload_results.send((path, result));
+            }
+        });
+
         Self {
             window: None,
             surface: None,
@@ -215,6 +231,11 @@ impl App {
             gallery_scroll: 0.0,
             gallery_thumbnails: HashMap::new(),
             recent_images: Vec::new(),
+            decoded_cache: HashMap::new(),
+            decoded_cache_order: VecDeque::new(),
+            preload_tx,
+            preload_rx,
+            preload_pending: HashSet::new(),
         }
     }
 
@@ -302,6 +323,7 @@ impl App {
 
 impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.poll_preloads();
         const ZOOM_EPSILON: f64 = 0.001;
         const ZOOM_SMOOTHING: f64 = 0.28;
 

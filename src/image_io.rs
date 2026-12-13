@@ -4,6 +4,7 @@ use std::{
     fs::File,
     io::BufReader,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -210,6 +211,7 @@ end try"#,
     }
 
     pub(crate) fn load_image(&mut self, path: &str) {
+        self.poll_preloads();
         if self.verbose {
             debug_log(format!("[DEBUG] loading image: {path}"));
         }
@@ -261,7 +263,7 @@ end try"#,
                     .push(image::DynamicImage::ImageRgba8(frame.into_buffer()));
             }
 
-            self.image = Some(self.gif_frames[0].clone());
+            self.image = Some(Arc::new(self.gif_frames[0].clone()));
             self.gif_next_frame = Some(Instant::now() + self.gif_delays[0]);
 
             if self.verbose {
@@ -271,13 +273,28 @@ end try"#,
                 ));
             }
             self.update_window_title();
+            self.queue_preloads();
             return;
         }
 
-        let image = image::ImageReader::open(&image_path)
-            .unwrap_or_else(|e| panic!("failed to open image '{path}': {e}"))
-            .decode()
-            .unwrap_or_else(|e| panic!("failed to decode image '{path}': {e}"));
+        let image = if let Some(cached) = self.decoded_cache.get(&image_path) {
+            if self.verbose {
+                debug_log(format!("[DEBUG] decoded image cache hit: {path}"));
+            }
+            let image = Arc::clone(cached);
+            self.decoded_cache_order
+                .retain(|cached| cached != &image_path);
+            self.decoded_cache_order.push_back(image_path.clone());
+            image
+        } else {
+            let image = image::ImageReader::open(&image_path)
+                .unwrap_or_else(|e| panic!("failed to open image '{path}': {e}"))
+                .decode()
+                .unwrap_or_else(|e| panic!("failed to decode image '{path}': {e}"));
+            let image = Arc::new(image);
+            self.cache_decoded_image(image_path.clone(), Arc::clone(&image));
+            image
+        };
 
         if self.verbose {
             debug_log(format!(
@@ -290,6 +307,61 @@ end try"#,
 
         self.image = Some(image);
         self.update_window_title();
+        self.queue_preloads();
+    }
+
+    fn cache_decoded_image(&mut self, path: PathBuf, image: Arc<image::DynamicImage>) {
+        self.decoded_cache.insert(path.clone(), image);
+        self.decoded_cache_order.retain(|cached| cached != &path);
+        self.decoded_cache_order.push_back(path);
+        while self.decoded_cache_order.len() > 4 {
+            if let Some(oldest) = self.decoded_cache_order.pop_front() {
+                self.decoded_cache.remove(&oldest);
+            }
+        }
+    }
+
+    pub(crate) fn poll_preloads(&mut self) {
+        let results: Vec<_> = self.preload_rx.try_iter().collect();
+        for (path, result) in results {
+            self.preload_pending.remove(&path);
+            if let Ok(image) = result {
+                self.cache_decoded_image(path.clone(), Arc::new(image));
+                if self.verbose {
+                    debug_log(format!("[DEBUG] preloaded image: {}", path.display()));
+                }
+            }
+        }
+    }
+
+    fn queue_preloads(&mut self) {
+        self.poll_preloads();
+        if self.images.is_empty() {
+            return;
+        }
+
+        let len = self.images.len();
+        let next = (self.image_index + 1) % len;
+        let previous = if self.image_index == 0 {
+            len - 1
+        } else {
+            self.image_index - 1
+        };
+        for index in [next, previous] {
+            let path = self.images[index].clone();
+            if path
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("gif"))
+                || self.decoded_cache.contains_key(&path)
+                || self.preload_pending.contains(&path)
+            {
+                continue;
+            }
+            if self.preload_tx.try_send(path.clone()).is_ok() {
+                self.preload_pending.insert(path);
+            }
+        }
     }
 
     pub(crate) fn save_image(&mut self) {
@@ -313,7 +385,7 @@ end try"#,
             90 => image.rotate90(),
             180 => image.rotate180(),
             270 => image.rotate270(),
-            _ => image.clone(),
+            _ => (**image).clone(),
         };
 
         if let Err(error) = image.save(&output) {
