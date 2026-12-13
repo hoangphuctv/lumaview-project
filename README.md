@@ -12,6 +12,7 @@ Hỗ trợ:
 - Zoom bằng phím hoặc chuột
 - `I`: hiển thị/ẩn thông tin ảnh trên tiêu đề cửa sổ
 - Fullscreen
+- Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
 
 Phím tắt:
 - `` ` ``: mở/đóng gallery

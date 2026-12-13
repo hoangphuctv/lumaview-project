@@ -21,8 +21,7 @@ const CONFIG_DIR: &str = ".config";
 const CONFIG_FILE: &str = "xemanh2.json";
 
 fn config_path() -> PathBuf {
-    let mut path = dirs::config_dir().unwrap_or_default();
-    path.push(CONFIG_DIR);
+    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from(CONFIG_DIR));
     path.push(CONFIG_FILE);
     path
 }
@@ -64,6 +63,27 @@ fn save_config(config: &Config) {
     if let Ok(content) = serde_json::to_string_pretty(config) {
         let _ = fs::write(&path, content);
     }
+}
+
+fn first_image_in_directory(directory: &PathBuf) -> Option<PathBuf> {
+    const EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "tga"];
+
+    let mut images: Vec<PathBuf> = std::fs::read_dir(directory)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+                    .unwrap_or(false)
+        })
+        .collect();
+
+    images.sort_by_key(|path| path.file_name().map(|name| name.to_ascii_lowercase()));
+    images.into_iter().next()
 }
 
 mod animation;
@@ -522,47 +542,17 @@ fn main() {
         let home = env::var_os("USERPROFILE")
             .or_else(|| env::var_os("HOME"))
             .map(PathBuf::from);
+        let pictures = config
+            .last_pictures_folder
+            .filter(|path| path.is_dir())
+            .or_else(|| home.map(|home| home.join("Pictures")));
 
-        if let Some(pictures) = home.map(|home| home.join("Pictures")) {
-            let extensions = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "tga"];
-            let mut images: Vec<PathBuf> = std::fs::read_dir(&pictures)
-                .into_iter()
-                .flatten()
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| {
-                    path.is_file()
-                        && path
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| extensions.contains(&ext.to_ascii_lowercase().as_str()))
-                            .unwrap_or(false)
-                })
-                .collect();
-
-            images.sort_by(|a, b| {
-                a.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_lowercase()
-                    .cmp(
-                        &b.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .to_lowercase(),
-                    )
-            });
-
-            if let Some(path) = images.first() {
-                image_path = Some(path.to_string_lossy().into_owned());
-            }
+        if let Some(pictures) = pictures {
+            image_path =
+                first_image_in_directory(&pictures).map(|path| path.to_string_lossy().into_owned());
 
             if verbose {
-                debug_log!(
-                    "[DEBUG] default Pictures: {}, images={}",
-                    pictures.display(),
-                    images.len()
-                );
+                debug_log!("[DEBUG] startup folder: {}", pictures.display());
             }
         }
     }
@@ -570,6 +560,9 @@ fn main() {
     let event_loop = EventLoop::new().expect("failed to create event loop");
     let mut app = App::new();
     app.verbose = verbose;
+    app.show_info = config.show_info;
+    app.zoom = config.default_zoom.clamp(0.05, 20.0);
+    app.target_zoom = app.zoom;
 
     if let Some(path) = image_path {
         app.build_gallery(&path);
