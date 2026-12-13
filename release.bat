@@ -41,7 +41,7 @@ if not exist "%ISCC%" (
     exit /b 1
 )
 
-set "XEMANH2_VERSION=%VERSION%"
+set "LUMAVIEW_VERSION=%VERSION%"
 "%ISCC%" installer.iss
 if errorlevel 1 exit /b 1
 
@@ -101,14 +101,14 @@ if errorlevel 1 (
 gh release view "%TAG%" >nul 2>&1
 if errorlevel 1 (
     echo Creating GitHub release %TAG%...
-    gh release create "%TAG%" "dist\xemanh2-%VERSION%-setup.exe" --title "XemAnh2 %VERSION%" --generate-notes
+    gh release create "%TAG%" "dist\lumaview-%VERSION%-setup.exe" --title "LumaView %VERSION%" --generate-notes
     if errorlevel 1 (
         echo ERROR: Failed to create GitHub release.
         exit /b 1
     )
 ) else (
     echo GitHub release %TAG% already exists. Replacing installer...
-    gh release upload "%TAG%" "dist\xemanh2-%VERSION%-setup.exe" --clobber
+    gh release upload "%TAG%" "dist\lumaview-%VERSION%-setup.exe" --clobber
     if errorlevel 1 (
         echo ERROR: Failed to upload installer to GitHub release.
         exit /b 1
@@ -118,5 +118,5 @@ if errorlevel 1 (
 echo.
 echo Release complete:
 echo GitHub: %TAG%
-echo dist\xemanh2-%VERSION%-setup.exe
+echo dist\lumaview-%VERSION%-setup.exe
 exit /b 0

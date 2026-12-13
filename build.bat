@@ -27,13 +27,13 @@ if not exist "%ISCC%" (
     exit /b 1
 )
 
-set "XEMANH2_VERSION=%VERSION%"
-"%ISCC%" /F"xemanh2-%VERSION%-setup" installer.iss
+set "LUMAVIEW_VERSION=%VERSION%"
+"%ISCC%" /F"lumaview-%VERSION%-setup" installer.iss
 if errorlevel 1 exit /b 1
 
 echo.
 echo Build complete:
 echo Version: %VERSION%
-echo dist\xemanh2-%VERSION%-setup.exe
+echo dist\lumaview-%VERSION%-setup.exe
 
 exit /b 0

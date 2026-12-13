@@ -18,7 +18,7 @@ use winit::{
 };
 
 const CONFIG_DIR: &str = ".config";
-const CONFIG_FILE: &str = "xemanh2.json";
+const CONFIG_FILE: &str = "lumaview.json";
 
 fn config_path() -> PathBuf {
     let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from(CONFIG_DIR));
@@ -106,7 +106,7 @@ fn init_debug_log(enabled: bool, stdout: bool) {
     }
 
     let path = match env::current_dir() {
-        Ok(dir) => dir.join("xemanh2.log"),
+        Ok(dir) => dir.join("lumaview.log"),
         Err(_) => return,
     };
 
@@ -254,17 +254,17 @@ impl App {
         };
 
         if let Some(error) = &self.load_error {
-            window.set_title(&format!("{error} - XemAnh2"));
+            window.set_title(&format!("{error} - LumaView"));
             return;
         }
 
         if !self.show_info {
-            window.set_title("XemAnh2");
+            window.set_title("LumaView");
             return;
         }
 
         let Some(path) = self.images.get(self.image_index) else {
-            window.set_title("XemAnh2");
+            window.set_title("LumaView");
             return;
         };
 
@@ -304,7 +304,7 @@ impl App {
         };
 
         window.set_title(&format!(
-            "{name} | {}x{} | {format} | {size}{position} - XemAnh2",
+            "{name} | {}x{} | {format} | {size}{position} - LumaView",
             image.width(),
             image.height()
         ));
@@ -379,7 +379,7 @@ impl ApplicationHandler for App {
             event_loop
                 .create_window(
                     Window::default_attributes()
-                        .with_title("XemAnh2")
+                        .with_title("LumaView")
                         .with_inner_size(winit::dpi::LogicalSize::new(1200.0, 800.0))
                         .with_window_icon(Self::load_window_icon()),
                 )

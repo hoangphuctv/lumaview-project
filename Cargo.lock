@@ -818,6 +818,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
+name = "lumaview"
+version = "0.1.5"
+dependencies = [
+ "arboard",
+ "dirs",
+ "image",
+ "kamadak-exif",
+ "once_cell",
+ "serde",
+ "serde_json",
+ "softbuffer",
+ "winit",
+ "winres",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2379,22 +2395,6 @@ name = "xcursor"
 version = "0.3.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "163b33ed8786455e2fa5d72f554057ce3f3182425434f756cd39c99839d88e23"
-
-[[package]]
-name = "xemanh2"
-version = "0.1.5"
-dependencies = [
- "arboard",
- "dirs",
- "image",
- "kamadak-exif",
- "once_cell",
- "serde",
- "serde_json",
- "softbuffer",
- "winit",
- "winres",
-]
 
 [[package]]
 name = "xkbcommon-dl"

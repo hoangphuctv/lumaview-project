@@ -1,6 +1,6 @@
-# XemAnh2
+# LumaView
 
-XemAnh2 là trình xem ảnh desktop nhẹ, nhanh và đa nền tảng.
+LumaView là trình xem ảnh desktop nhẹ, nhanh và đa nền tảng.
 
 Mục tiêu là cung cấp trải nghiệm xem ảnh đơn giản, phản hồi nhanh và giao diện native, không phụ thuộc game engine.
 
