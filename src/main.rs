@@ -3,7 +3,7 @@
 use softbuffer::{Context, Surface};
 use std::{
     collections::HashMap,
-    env,
+    env, fs,
     fs::OpenOptions,
     io::Write,
     path::PathBuf,
@@ -17,6 +17,55 @@ use winit::{
     window::{Icon, Window, WindowId},
 };
 
+const CONFIG_DIR: &str = ".config";
+const CONFIG_FILE: &str = "xemanh2.json";
+
+fn config_path() -> PathBuf {
+    let mut path = dirs::config_dir().unwrap_or_default();
+    path.push(CONFIG_DIR);
+    path.push(CONFIG_FILE);
+    path
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Debug, Clone)]
+struct Config {
+    last_pictures_folder: Option<PathBuf>,
+    default_zoom: f64,
+    show_info: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            last_pictures_folder: None,
+            default_zoom: 1.0,
+            show_info: false,
+        }
+    }
+}
+
+fn load_config() -> Config {
+    let path = config_path();
+    if path.exists() {
+        if let Ok(content) = fs::read_to_string(&path) {
+            if let Ok(config) = serde_json::from_str::<Config>(&content) {
+                return config;
+            }
+        }
+    }
+    Config::default()
+}
+
+fn save_config(config: &Config) {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(content) = serde_json::to_string_pretty(config) {
+        let _ = fs::write(&path, content);
+    }
+}
+
 mod animation;
 mod gallery;
 mod image_io;
@@ -25,14 +74,13 @@ mod renderer;
 mod view;
 
 static DEBUG_LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
-static DEBUG_STDOUT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static DEBUG_STDOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+static APP_CONFIG: once_cell::sync::Lazy<std::sync::Mutex<Config>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(Config::default()));
 
 fn init_debug_log(enabled: bool, stdout: bool) {
-    DEBUG_STDOUT.store(
-        stdout,
-        std::sync::atomic::Ordering::Relaxed,
-    );
+    DEBUG_STDOUT.store(stdout, std::sync::atomic::Ordering::Relaxed);
 
     if !enabled {
         return;
@@ -107,6 +155,7 @@ struct App {
     gallery_mode: bool,
     gallery_scroll: f64,
     gallery_thumbnails: HashMap<PathBuf, image::RgbaImage>,
+    recent_images: Vec<PathBuf>,
 }
 
 impl App {
@@ -145,6 +194,7 @@ impl App {
             gallery_mode: false,
             gallery_scroll: 0.0,
             gallery_thumbnails: HashMap::new(),
+            recent_images: Vec::new(),
         }
     }
 
@@ -211,6 +261,22 @@ impl App {
             image.width(),
             image.height()
         ));
+    }
+
+    fn save_config(&self) {
+        let last_pictures_folder = self
+            .images
+            .get(self.image_index)
+            .and_then(|path| path.parent())
+            .map(PathBuf::from);
+        let config = Config {
+            last_pictures_folder,
+            default_zoom: self.target_zoom,
+            show_info: self.show_info,
+        };
+
+        save_config(&config);
+        *APP_CONFIG.lock().unwrap() = config;
     }
 }
 
@@ -292,7 +358,10 @@ impl ApplicationHandler for App {
         event: WindowEvent,
     ) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.save_config();
+                event_loop.exit();
+            }
 
             WindowEvent::RedrawRequested => {
                 self.render();
@@ -313,11 +382,31 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::DroppedFile(path) => {
-                if let Some(path) = path.to_str() {
+                let path_str = path.to_str();
+                if let Some(path) = path_str {
                     debug_log!("[DEBUG] dropped file: {}", path);
                     self.gallery_mode = false;
-                    self.build_gallery(path);
+
+                    // Check if it's a directory or a file
+                    let path_obj = std::path::Path::new(path);
+
+                    if path_obj.is_dir() {
+                        // Build gallery from directory
+                        self.build_gallery(path);
+                        // Load first image from the gallery - need to get index after build
+                        self.image_index = 0;
+                    } else {
+                        // Single file - load it
+                        self.build_gallery(path);
+                        self.image_index = self
+                            .images
+                            .iter()
+                            .position(|image| image == path_obj)
+                            .unwrap_or(0);
+                    }
+
                     self.load_image(path);
+
                     self.zoom = 1.0;
                     self.target_zoom = 1.0;
                     self.pan_x = 0.0;
@@ -424,6 +513,10 @@ fn main() {
         debug_log!("[DEBUG] verbose logging enabled");
         debug_log!("[DEBUG] image path: {:?}", image_path);
     }
+
+    // Load config
+    let config = load_config();
+    *APP_CONFIG.lock().unwrap() = config.clone();
 
     if image_path.is_none() {
         let home = env::var_os("USERPROFILE")

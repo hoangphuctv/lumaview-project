@@ -5,13 +5,19 @@ use crate::{App, debug_log};
 
 impl App {
     pub(crate) fn build_gallery(&mut self, path: &str) {
-        let Some(parent) = Path::new(path).parent() else {
-            return;
+        let path_obj = Path::new(path);
+
+        // If path is a directory, use it directly
+        // If path is a file, get its parent directory
+        let dir = if path_obj.is_dir() {
+            path_obj.to_path_buf()
+        } else {
+            path_obj.parent().unwrap_or(path_obj).to_path_buf()
         };
 
         let extensions = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "tga"];
 
-        let mut images: Vec<PathBuf> = std::fs::read_dir(parent)
+        let mut images: Vec<PathBuf> = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
@@ -40,11 +46,19 @@ impl App {
         });
 
         self.images = images;
-        self.image_index = self
-            .images
-            .iter()
-            .position(|image| image == Path::new(path))
-            .unwrap_or(0);
+
+        // Set image_index: if the original path was a specific file, try to find it
+        // Otherwise default to 0 (first image in sorted order)
+        if path_obj.is_file() {
+            self.image_index = self
+                .images
+                .iter()
+                .position(|image| image == path_obj)
+                .unwrap_or(0);
+        } else {
+            self.image_index = 0;
+        }
+
         self.gallery_scroll = 0.0;
         self.gallery_thumbnails.clear();
 

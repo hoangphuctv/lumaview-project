@@ -48,176 +48,176 @@ impl App {
     }
 
     pub(crate) fn paste_image_from_clipboard(&mut self) {
-    let mut clipboard = match arboard::Clipboard::new() {
-        Ok(clipboard) => clipboard,
-        Err(error) => {
-            if self.verbose {
-                debug_log(format!("[DEBUG] clipboard open failed: {error}"));
-            }
-            return;
-        }
-    };
-
-    if let Ok(image) = clipboard.get_image() {
-        self.save_clipboard_image(image);
-        return;
-    }
-
-    #[cfg(target_os = "macos")]
-    {
-        let output = match std::process::Command::new("osascript")
-            .args([
-                "-e",
-                r#"try
-    POSIX path of (the clipboard as «class furl»)
-on error
-    ""
-end try"#,
-            ])
-            .output()
-        {
-            Ok(output) => output,
+        let mut clipboard = match arboard::Clipboard::new() {
+            Ok(clipboard) => clipboard,
             Err(error) => {
                 if self.verbose {
-                    debug_log(format!("[DEBUG] osascript launch failed: {error}"));
+                    debug_log(format!("[DEBUG] clipboard open failed: {error}"));
                 }
                 return;
             }
         };
 
-        let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if let Ok(image) = clipboard.get_image() {
+            self.save_clipboard_image(image);
+            return;
+        }
 
-        if !path.is_empty() {
-            let path = PathBuf::from(&path);
-            let is_image = path
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .map(|ext| {
-                    matches!(
-                        ext.to_ascii_lowercase().as_str(),
-                        "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "tga"
-                    )
-                })
-                .unwrap_or(false);
-
-            if is_image && path.is_file() {
-                if self.verbose {
-                    debug_log(format!(
-                        "[DEBUG] clipboard file: {}",
-                        path.display()
-                    ));
+        #[cfg(target_os = "macos")]
+        {
+            let output = match std::process::Command::new("osascript")
+                .args([
+                    "-e",
+                    r#"try
+    POSIX path of (the clipboard as «class furl»)
+on error
+    ""
+end try"#,
+                ])
+                .output()
+            {
+                Ok(output) => output,
+                Err(error) => {
+                    if self.verbose {
+                        debug_log(format!("[DEBUG] osascript launch failed: {error}"));
+                    }
+                    return;
                 }
+            };
 
-                let path = path.to_string_lossy().into_owned();
-                self.build_gallery(&path);
-                self.load_image(&path);
-                return;
+            let path = String::from_utf8_lossy(&output.stdout).trim().to_string();
+
+            if !path.is_empty() {
+                let path = PathBuf::from(&path);
+                let is_image = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| {
+                        matches!(
+                            ext.to_ascii_lowercase().as_str(),
+                            "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "tga"
+                        )
+                    })
+                    .unwrap_or(false);
+
+                if is_image && path.is_file() {
+                    if self.verbose {
+                        debug_log(format!("[DEBUG] clipboard file: {}", path.display()));
+                    }
+
+                    let path = path.to_string_lossy().into_owned();
+                    self.build_gallery(&path);
+                    self.load_image(&path);
+                    return;
+                }
+            }
+
+            if self.verbose {
+                debug_log("[DEBUG] clipboard does not contain a supported image".to_string());
             }
         }
 
-        if self.verbose {
-            debug_log("[DEBUG] clipboard does not contain a supported image".to_string());
+        #[cfg(not(target_os = "macos"))]
+        {
+            if self.verbose {
+                debug_log("[DEBUG] clipboard does not contain a supported image".to_string());
+            }
         }
     }
 
-    #[cfg(not(target_os = "macos"))]
-    {
-        if self.verbose {
-            debug_log(
-                "[DEBUG] clipboard does not contain a supported image".to_string(),
-            );
+    fn save_clipboard_image(&mut self, image: arboard::ImageData<'static>) {
+        let directory = self
+            .images
+            .get(self.image_index)
+            .and_then(|path| path.parent().map(Path::to_path_buf))
+            .or_else(|| {
+                std::env::var_os("USERPROFILE")
+                    .or_else(|| std::env::var_os("HOME"))
+                    .map(PathBuf::from)
+                    .map(|home| home.join("Pictures"))
+            });
+
+        let Some(directory) = directory else {
+            return;
+        };
+
+        if let Err(error) = std::fs::create_dir_all(&directory) {
+            if self.verbose {
+                debug_log(format!(
+                    "[DEBUG] clipboard image directory failed: {}: {error}",
+                    directory.display()
+                ));
+            }
+            return;
         }
-    }
-}
 
-fn save_clipboard_image(&mut self, image: arboard::ImageData<'static>) {
-    let directory = self
-        .images
-        .get(self.image_index)
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-        .or_else(|| {
-            std::env::var_os("USERPROFILE")
-                .or_else(|| std::env::var_os("HOME"))
-                .map(PathBuf::from)
-                .map(|home| home.join("Pictures"))
-        });
+        let timestamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
 
-    let Some(directory) = directory else {
-        return;
-    };
-
-    if let Err(error) = std::fs::create_dir_all(&directory) {
-        if self.verbose {
-            debug_log(format!(
-                "[DEBUG] clipboard image directory failed: {}: {error}",
-                directory.display()
-            ));
-        }
-        return;
-    }
-
-    let timestamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default();
-
-    let mut output = directory.join(format!(
-        "clipboard_{}_{}.png",
-        timestamp.as_secs(),
-        timestamp.subsec_nanos()
-    ));
-
-    let mut counter = 1;
-    while output.exists() {
-        output = directory.join(format!(
-            "clipboard_{}_{}_{}.png",
+        let mut output = directory.join(format!(
+            "clipboard_{}_{}.png",
             timestamp.as_secs(),
-            timestamp.subsec_nanos(),
-            counter
+            timestamp.subsec_nanos()
         ));
-        counter += 1;
-    }
 
-    let Some(rgba) = image::RgbaImage::from_raw(
-        image.width as u32,
-        image.height as u32,
-        image.bytes.into_owned(),
-    ) else {
-        if self.verbose {
-            debug_log("[DEBUG] invalid clipboard image data".to_string());
+        let mut counter = 1;
+        while output.exists() {
+            output = directory.join(format!(
+                "clipboard_{}_{}_{}.png",
+                timestamp.as_secs(),
+                timestamp.subsec_nanos(),
+                counter
+            ));
+            counter += 1;
         }
-        return;
-    };
 
-    if let Err(error) = rgba.save(&output) {
+        let Some(rgba) = image::RgbaImage::from_raw(
+            image.width as u32,
+            image.height as u32,
+            image.bytes.into_owned(),
+        ) else {
+            if self.verbose {
+                debug_log("[DEBUG] invalid clipboard image data".to_string());
+            }
+            return;
+        };
+
+        if let Err(error) = rgba.save(&output) {
+            if self.verbose {
+                debug_log(format!(
+                    "[DEBUG] clipboard image save failed: {}: {error}",
+                    output.display()
+                ));
+            }
+            return;
+        }
+
+        let path = output.to_string_lossy().into_owned();
+        self.build_gallery(&path);
+        self.load_image(&path);
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+
         if self.verbose {
             debug_log(format!(
-                "[DEBUG] clipboard image save failed: {}: {error}",
+                "[DEBUG] pasted image from clipboard: {}",
                 output.display()
             ));
         }
-        return;
     }
-
-    let path = output.to_string_lossy().into_owned();
-    self.build_gallery(&path);
-    self.load_image(&path);
-
-    if let Some(window) = self.window {
-        window.request_redraw();
-    }
-
-    if self.verbose {
-        debug_log(format!(
-            "[DEBUG] pasted image from clipboard: {}",
-            output.display()
-        ));
-    }
-}
 
     pub(crate) fn load_image(&mut self, path: &str) {
         if self.verbose {
             debug_log(format!("[DEBUG] loading image: {path}"));
         }
+
+        let image_path = PathBuf::from(path);
+        self.recent_images.retain(|recent| recent != &image_path);
+        self.recent_images.insert(0, image_path.clone());
+        self.recent_images.truncate(20);
 
         self.gif_frames.clear();
         self.gif_delays.clear();
@@ -230,14 +230,14 @@ fn save_clipboard_image(&mut self, image: arboard::ImageData<'static>) {
         self.render_scaled_filter = None;
         self.rotation = 0;
 
-        if Path::new(path)
+        if image_path
             .extension()
             .and_then(|ext| ext.to_str())
             .map(|ext| ext.eq_ignore_ascii_case("gif"))
             .unwrap_or(false)
         {
-            let file =
-                File::open(path).unwrap_or_else(|e| panic!("failed to open image '{path}': {e}"));
+            let file = File::open(&image_path)
+                .unwrap_or_else(|e| panic!("failed to open image '{path}': {e}"));
             let decoder = image::codecs::gif::GifDecoder::new(BufReader::new(file))
                 .unwrap_or_else(|e| panic!("failed to decode gif '{path}': {e}"));
 
@@ -274,7 +274,7 @@ fn save_clipboard_image(&mut self, image: arboard::ImageData<'static>) {
             return;
         }
 
-        let image = image::ImageReader::open(path)
+        let image = image::ImageReader::open(&image_path)
             .unwrap_or_else(|e| panic!("failed to open image '{path}': {e}"))
             .decode()
             .unwrap_or_else(|e| panic!("failed to decode image '{path}': {e}"));

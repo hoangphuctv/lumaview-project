@@ -77,6 +77,7 @@ impl App {
                 if self.fullscreen {
                     self.toggle_fullscreen();
                 } else {
+                    self.save_config();
                     event_loop.exit();
                 }
             }
@@ -95,7 +96,9 @@ impl App {
             {
                 self.copy_image_to_clipboard();
             }
-            KeyCode::KeyV if self.modifiers.state().control_key() || self.modifiers.state().super_key() => {
+            KeyCode::KeyV
+                if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
+            {
                 self.paste_image_from_clipboard();
             }
             KeyCode::KeyR => {
