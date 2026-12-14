@@ -183,7 +183,10 @@ fn open_in_browser(url: &str) -> Result<(), String> {
         command
     };
 
-    command.spawn().map(|_| ()).map_err(|error| error.to_string())
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| error.to_string())
 }
 
 impl App {

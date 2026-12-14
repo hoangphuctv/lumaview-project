@@ -251,6 +251,8 @@ end try"#,
         let image_path = PathBuf::from(path);
         self.load_error = None;
         self.status_notice = None;
+        self.picker_active = false;
+        self.picker_color = None;
         self.recent_images.retain(|recent| recent != &image_path);
         self.recent_images.insert(0, image_path.clone());
         self.recent_images.truncate(20);

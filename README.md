@@ -25,6 +25,7 @@ Hỗ trợ:
 - Kéo chuột để di chuyển ảnh khi đã zoom
 - `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
+- Quick Color Picker: nhấn `P`, đưa con trỏ lên ảnh để xem HEX/RGB; `Ctrl/Cmd+Shift+C` sao chép mã HEX
 - Fullscreen
 - Tự xoay ảnh đúng chiều theo thẻ EXIF Orientation (ảnh chụp từ điện thoại)
 - Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
@@ -46,6 +47,8 @@ Phím tắt:
 - `E`: lưu bản sao sạch metadata (JPEG/PNG)
 - Kéo chuột: pan ảnh khi zoom
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
+- `P`: bật/tắt Quick Color Picker
+- Khi picker bật, `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
 - `U`: tải và cài bản cập nhật khi có bản mới
 
 Công nghệ chính:

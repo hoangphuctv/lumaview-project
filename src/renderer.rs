@@ -72,6 +72,10 @@ impl App {
             info_lines,
             self.verbose,
         );
+
+        if self.picker_active {
+            self.update_picker_sample();
+        }
     }
 
     fn build_info_lines(&self) -> Vec<String> {
@@ -562,11 +566,7 @@ fn draw_info_overlay(
 
     for py in panel_y..(panel_y + panel_height as i64) {
         for px in panel_x..(panel_x + panel_width as i64) {
-            if px >= 0
-                && px < (width as i64)
-                && py >= 0
-                && py < (height as i64)
-            {
+            if px >= 0 && px < (width as i64) && py >= 0 && py < (height as i64) {
                 let index = (py as u32 * width + px as u32) as usize;
                 buffer[index] = 0x303030;
             }
@@ -578,11 +578,7 @@ fn draw_info_overlay(
         let y = panel_y + 4 + (i as f64 * line_height) as i64;
         for py in y..y + 10 {
             for px in panel_x..(panel_x + panel_width as i64) {
-                if px >= 0
-                    && px < (width as i64)
-                    && py >= 0
-                    && py < (height as i64)
-                {
+                if px >= 0 && px < (width as i64) && py >= 0 && py < (height as i64) {
                     let index = (py as u32 * width + px as u32) as usize;
                     buffer[index] = 0x505050;
                 }

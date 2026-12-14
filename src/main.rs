@@ -187,6 +187,8 @@ struct App {
     update_info: Option<updater::UpdateInfo>,
     update_notice: Option<String>,
     status_notice: Option<String>,
+    picker_active: bool,
+    picker_color: Option<[u8; 3]>,
 }
 
 impl App {
@@ -247,6 +249,8 @@ impl App {
             update_info: None,
             update_notice: None,
             status_notice: None,
+            picker_active: false,
+            picker_color: None,
         }
     }
 
@@ -516,6 +520,10 @@ impl ApplicationHandler for App {
 
                 self.cursor_x = x;
                 self.cursor_y = y;
+
+                if self.picker_active && !self.gallery_mode {
+                    self.update_picker_sample();
+                }
             }
 
             WindowEvent::MouseInput { state, button, .. } => {
@@ -526,6 +534,11 @@ impl ApplicationHandler for App {
                         {
                             self.open_gallery_index(index);
                         }
+                        return;
+                    }
+
+                    if self.picker_active {
+                        self.update_picker_sample();
                         return;
                     }
 
