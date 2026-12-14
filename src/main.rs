@@ -89,6 +89,7 @@ mod animation;
 mod gallery;
 mod image_io;
 mod input;
+mod metadata;
 mod renderer;
 mod updater;
 mod view;
@@ -185,6 +186,7 @@ struct App {
     update_rx: Option<mpsc::Receiver<updater::CheckResult>>,
     update_info: Option<updater::UpdateInfo>,
     update_notice: Option<String>,
+    status_notice: Option<String>,
 }
 
 impl App {
@@ -244,6 +246,7 @@ impl App {
             update_rx: None,
             update_info: None,
             update_notice: None,
+            status_notice: None,
         }
     }
 
@@ -260,10 +263,15 @@ impl App {
             return;
         };
 
-        match &self.update_notice {
-            Some(notice) => window.set_title(&format!("{base} - {notice}")),
-            None => window.set_title(base),
+        let mut title = base.to_string();
+        for notice in [&self.update_notice, &self.status_notice]
+            .into_iter()
+            .flatten()
+        {
+            title.push_str(" - ");
+            title.push_str(notice);
         }
+        window.set_title(&title);
     }
 
     pub(crate) fn update_window_title(&self) {

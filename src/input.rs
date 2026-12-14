@@ -113,6 +113,9 @@ impl App {
             KeyCode::KeyS => {
                 self.save_image();
             }
+            KeyCode::KeyE => {
+                self.save_clean_copy();
+            }
             KeyCode::KeyI => {
                 self.show_info = !self.show_info;
                 if let Some(window) = self.window {

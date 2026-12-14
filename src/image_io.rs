@@ -26,7 +26,10 @@ pub(crate) fn read_orientation(path: &Path) -> u32 {
 }
 
 /// Applies the EXIF orientation so the stored pixels display upright.
-pub(crate) fn apply_orientation(image: image::DynamicImage, orientation: u32) -> image::DynamicImage {
+pub(crate) fn apply_orientation(
+    image: image::DynamicImage,
+    orientation: u32,
+) -> image::DynamicImage {
     match orientation {
         2 => image.fliph(),
         3 => image.rotate180(),
@@ -247,6 +250,7 @@ end try"#,
 
         let image_path = PathBuf::from(path);
         self.load_error = None;
+        self.status_notice = None;
         self.recent_images.retain(|recent| recent != &image_path);
         self.recent_images.insert(0, image_path.clone());
         self.recent_images.truncate(20);
@@ -464,11 +468,52 @@ end try"#,
             debug_log(format!("[DEBUG] saved image: {}", output.display()));
         }
     }
+
+    /// Saves a metadata-free copy next to the original without re-encoding.
+    pub(crate) fn save_clean_copy(&mut self) {
+        let Some(source) = self.images.get(self.image_index).cloned() else {
+            return;
+        };
+
+        let output = crate::metadata::clean_output_path(&source);
+        let orientation = read_orientation(&source);
+
+        match crate::metadata::strip_metadata(&source, &output, orientation) {
+            Ok(()) => {
+                let saved = output
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("clean copy");
+                self.status_notice = Some(format!("Metadata removed - {saved}"));
+
+                if self.verbose {
+                    debug_log(format!(
+                        "[DEBUG] metadata stripped: {} -> {}",
+                        source.display(),
+                        output.display()
+                    ));
+                }
+            }
+            Err(error) => {
+                self.status_notice = Some(format!("Metadata strip failed: {error}"));
+
+                if self.verbose {
+                    debug_log(format!(
+                        "[DEBUG] metadata strip failed: {}: {error}",
+                        source.display()
+                    ));
+                }
+            }
+        }
+
+        self.update_window_title();
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{apply_orientation, read_orientation};
+    use crate::App;
     use image::GenericImageView;
 
     fn sample() -> image::DynamicImage {
@@ -512,5 +557,38 @@ mod tests {
         let image = image::open(&path).expect("decode fixture");
         let oriented = apply_orientation(image, read_orientation(&path));
         assert_eq!(oriented.dimensions(), (4, 8));
+    }
+
+    #[test]
+    fn save_clean_copy_writes_sanitized_sibling() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_save_clean_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/exif_orientation_6.jpg");
+        let source = dir.join("photo.jpg");
+        std::fs::copy(&fixture, &source).unwrap();
+
+        let mut app = App::new();
+        app.images = vec![source.clone()];
+        app.image_index = 0;
+        app.save_clean_copy();
+
+        let output = dir.join("photo-clean.jpg");
+        assert!(output.exists(), "clean copy should be created");
+        assert!(app.status_notice.is_some());
+        assert_eq!(read_orientation(&output), 6);
+
+        // Never overwrite an existing clean copy.
+        app.save_clean_copy();
+        assert!(dir.join("photo-clean-2.jpg").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

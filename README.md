@@ -21,6 +21,8 @@ Hỗ trợ:
 - `I`: hiển thị/ẩn thông tin ảnh trên tiêu đề cửa sổ
 - `R` / `L`: xoay ảnh 90° theo chiều kim đồng hồ / ngược chiều kim đồng hồ
 - `S`: lưu bản xoay thành ảnh PNG mới trong cùng thư mục
+- `E`: xuất bản sao đã xoá metadata (GPS, thiết bị, thời gian chụp) mà không re-encode, giữ nguyên chất lượng ảnh
+- Kéo chuột để di chuyển ảnh khi đã zoom
 - `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
 - Fullscreen
@@ -41,6 +43,8 @@ Phím tắt:
 - `0`: reset zoom
 - `R` / `L`: xoay ảnh
 - `S`: lưu ảnh đã xoay
+- `E`: lưu bản sao sạch metadata (JPEG/PNG)
+- Kéo chuột: pan ảnh khi zoom
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
 - `U`: tải và cài bản cập nhật khi có bản mới
 
