@@ -1,11 +1,16 @@
-use font8x8::{BASIC_FONTS, UnicodeFonts};
+use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use image::RgbaImage;
+use once_cell::sync::Lazy;
 use softbuffer::Surface;
 use std::num::NonZeroU32;
 use std::time::Instant;
 use winit::window::Window;
 
 use crate::{App, debug_log};
+
+static INFO_FONT: Lazy<Option<FontRef<'static>>> = Lazy::new(|| {
+    FontRef::try_from_slice(include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf")).ok()
+});
 
 impl App {
     pub(crate) fn render(&mut self) {
@@ -587,20 +592,31 @@ fn draw_info_overlay(
     if info_lines.is_empty() || width < 100 || height < 100 {
         return;
     }
+    let Some(font) = INFO_FONT.as_ref() else {
+        return;
+    };
 
     let ui_scale = scale_factor.clamp(1.0, 2.0);
-    let padding = (24.0 * ui_scale).round() as u32;
-    let char_scale = ui_scale.round() as u32;
-    let line_height = 10 * char_scale + 8 * char_scale;
-    let max_chars = info_lines
+    let font_size = (13.0 * ui_scale) as f32;
+    let scale = PxScale::from(font_size);
+    let scaled = font.as_scaled(scale);
+    let padding = (14.0 * ui_scale).round() as u32;
+    let line_height = scaled.height().ceil() as u32 + (3.0 * ui_scale).round() as u32;
+    let accent_height = (2.0 * ui_scale).round().max(2.0) as u32;
+    let max_text_width = width.saturating_sub(32 + 2 * padding) as f32;
+
+    let lines: Vec<String> = info_lines
         .iter()
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0);
-    let panel_width =
-        ((max_chars as u32 * 8 * char_scale) + padding * 2).min(width.saturating_sub(32));
+        .map(|line| fit_text(&scaled, line, max_text_width))
+        .collect();
+    let text_width = lines
+        .iter()
+        .map(|line| text_width(&scaled, line))
+        .fold(0.0_f32, f32::max);
+
+    let panel_width = ((text_width.ceil() as u32) + padding * 2).min(width.saturating_sub(32));
     let panel_height =
-        ((info_lines.len() as u32 * line_height) + padding * 2).min(height.saturating_sub(32));
+        ((lines.len() as u32 * line_height) + padding * 2).min(height.saturating_sub(32));
 
     let panel_x = ((width - panel_width) / 2) as i64;
     let panel_y = ((height - panel_height) / 2) as i64;
@@ -622,52 +638,89 @@ fn draw_info_overlay(
         panel_x,
         panel_y,
         panel_width,
-        (2 * char_scale).max(2),
+        accent_height,
         0x4a90e2,
     );
 
     let text_x = panel_x + padding as i64;
-    let mut text_y = panel_y + padding as i64;
+    let mut baseline = panel_y + padding as i64 + scaled.ascent().ceil() as i64;
 
-    for line in info_lines {
-        draw_text(buffer, width, height, text_x, text_y, line, char_scale);
-        text_y += line_height as i64;
-        if text_y >= panel_y + panel_height as i64 {
+    let panel_bottom = panel_y + panel_height as i64;
+    for line in &lines {
+        if baseline >= panel_bottom {
             break;
         }
+        draw_text(buffer, width, height, text_x, baseline, line, font, scale);
+        baseline += line_height as i64;
     }
 }
 
-fn draw_text(buffer: &mut [u32], width: u32, height: u32, x: i64, y: i64, text: &str, scale: u32) {
-    let color = 0xe8e8e8;
-    let mut cursor_x = x;
+fn text_width<F: Font>(scaled: &impl ScaleFont<F>, text: &str) -> f32 {
+    text.chars()
+        .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
+        .sum()
+}
+
+fn fit_text<F: Font>(scaled: &impl ScaleFont<F>, text: &str, max_width: f32) -> String {
+    if text_width(scaled, text) <= max_width {
+        return text.to_string();
+    }
+
+    let ellipsis_width = scaled.h_advance(scaled.glyph_id('…'));
+    let mut width = 0.0;
+    let mut fitted = String::new();
 
     for ch in text.chars() {
-        let Some(glyph) = BASIC_FONTS.get(ch) else {
-            cursor_x += 8 * scale as i64;
-            continue;
-        };
+        let advance = scaled.h_advance(scaled.glyph_id(ch));
+        if width + advance + ellipsis_width > max_width {
+            break;
+        }
+        width += advance;
+        fitted.push(ch);
+    }
 
-        for (row, bits) in glyph.iter().enumerate() {
-            for col in 0..8 {
-                if bits & (1 << col) == 0 {
-                    continue;
+    fitted.push('…');
+    fitted
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_text(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    x: i64,
+    baseline: i64,
+    text: &str,
+    font: &FontRef,
+    scale: PxScale,
+) {
+    let scaled = font.as_scaled(scale);
+    let mut cursor_x = x as f32;
+
+    for ch in text.chars() {
+        let glyph_id = scaled.glyph_id(ch);
+        let glyph = glyph_id.with_scale_and_position(scale, point(cursor_x, baseline as f32));
+
+        if let Some(outlined) = font.outline_glyph(glyph) {
+            let bounds = outlined.px_bounds();
+            outlined.draw(|glyph_x, glyph_y, coverage| {
+                let px = bounds.min.x as i64 + glyph_x as i64;
+                let py = bounds.min.y as i64 + glyph_y as i64;
+                if px < 0 || px >= width as i64 || py < 0 || py >= height as i64 {
+                    return;
                 }
 
-                draw_rect(
-                    buffer,
-                    width,
-                    height,
-                    cursor_x + col * scale as i64,
-                    y + row as i64 * scale as i64,
-                    scale,
-                    scale,
-                    color,
-                );
-            }
+                let index = (py as u32 * width + px as u32) as usize;
+                let old = buffer[index];
+                let inverse = 1.0 - coverage;
+                let r = (((old >> 16) & 0xff) as f32 * inverse + 0xe8 as f32 * coverage) as u32;
+                let g = (((old >> 8) & 0xff) as f32 * inverse + 0xe8 as f32 * coverage) as u32;
+                let b = ((old & 0xff) as f32 * inverse + 0xe8 as f32 * coverage) as u32;
+                buffer[index] = (r.min(255) << 16) | (g.min(255) << 8) | b.min(255);
+            });
         }
 
-        cursor_x += 8 * scale as i64;
+        cursor_x += scaled.h_advance(glyph_id);
     }
 }
 
@@ -686,9 +739,14 @@ mod tests {
             &["File: photo.jpg".to_string(), "Zoom: 100%".to_string()],
         );
 
-        assert!(buffer.iter().any(|&pixel| pixel == 0xe8e8e8), "text pixels");
-        assert!(buffer.iter().any(|&pixel| pixel == 0x4a90e2), "accent bar");
-        assert!(buffer.iter().any(|&pixel| pixel == 0x181818), "panel");
+        assert!(
+            buffer.iter().any(|&pixel| pixel >> 16 & 0xff > 0x80
+                && pixel >> 8 & 0xff > 0x80
+                && pixel & 0xff > 0x80),
+            "text pixels"
+        );
+        assert!(buffer.contains(&0x4a90e2), "accent bar");
+        assert!(buffer.contains(&0x181818), "panel");
     }
 
     #[test]
