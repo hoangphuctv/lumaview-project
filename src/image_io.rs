@@ -89,21 +89,9 @@ impl App {
                 self.crop_drag = None;
                 self.crop_rect = None;
 
-                // Insert the crop into the current list, in the same
-                // case-insensitive filename order the gallery uses, then
-                // open it right away.
-                let sort_key = name.to_lowercase();
-                let index = self
-                    .images
-                    .iter()
-                    .position(|path| {
-                        path.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .to_lowercase()
-                            > sort_key
-                    })
-                    .unwrap_or(self.images.len());
+                // Put the crop right after the image it came from so going
+                // back returns to that image, then open the crop right away.
+                let index = (self.image_index + 1).min(self.images.len());
                 self.cache_decoded_image(output.clone(), Arc::new(cropped));
                 self.images.insert(index, output.clone());
                 self.image_index = index;
@@ -707,6 +695,43 @@ mod tests {
         assert_eq!(app.images.len(), 3);
         assert_eq!(app.images[2], second);
         assert_eq!(app.image_index, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn crop_is_inserted_right_after_its_source() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_crop_order_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("cover1.jpg");
+        sample().save(&source).unwrap();
+
+        let mut app = App::new();
+        app.images = vec![
+            source.clone(),
+            dir.join("cover10.jpg"),
+            dir.join("cover2.jpg"),
+        ];
+        app.image_index = 0;
+        app.image = Some(Arc::new(sample()));
+        app.crop_rect = Some((0, 0, 1, 2));
+        app.save_crop();
+
+        // Even though "cover1_crop.png" sorts after "cover10.jpg", it must
+        // stay next to its source so going back returns to it.
+        assert_eq!(app.images[1], dir.join("cover1_crop.png"));
+        assert_eq!(app.image_index, 1);
+
+        app.prev_image();
+        assert_eq!(app.image_index, 0);
+        assert_eq!(app.image.as_ref().unwrap().dimensions(), (2, 3));
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
