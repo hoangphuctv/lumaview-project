@@ -259,6 +259,10 @@ impl App {
             if let Ok(reader) = image::ImageReader::open(&path)
                 && let Ok(image) = reader.decode()
             {
+                let image = crate::image_io::apply_orientation(
+                    image,
+                    crate::image_io::read_orientation(&path),
+                );
                 self.gallery_thumbnails
                     .insert(path, image.thumbnail(width, height).to_rgba8());
                 needs_redraw = true;

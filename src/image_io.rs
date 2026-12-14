@@ -11,7 +11,7 @@ use std::{
 use crate::{App, debug_log};
 
 /// Reads the EXIF orientation tag, defaulting to 1 (upright) when absent.
-fn read_orientation(path: &Path) -> u32 {
+pub(crate) fn read_orientation(path: &Path) -> u32 {
     let Ok(file) = File::open(path) else {
         return 1;
     };
@@ -26,7 +26,7 @@ fn read_orientation(path: &Path) -> u32 {
 }
 
 /// Applies the EXIF orientation so the stored pixels display upright.
-fn apply_orientation(image: image::DynamicImage, orientation: u32) -> image::DynamicImage {
+pub(crate) fn apply_orientation(image: image::DynamicImage, orientation: u32) -> image::DynamicImage {
     match orientation {
         2 => image.fliph(),
         3 => image.rotate180(),
