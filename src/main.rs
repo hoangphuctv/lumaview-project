@@ -90,6 +90,7 @@ mod gallery;
 mod image_io;
 mod input;
 mod renderer;
+mod updater;
 mod view;
 
 static DEBUG_LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
@@ -181,6 +182,9 @@ struct App {
     preload_rx: mpsc::Receiver<(PathBuf, Result<image::DynamicImage, String>)>,
     preload_pending: HashSet<PathBuf>,
     load_error: Option<String>,
+    update_rx: Option<mpsc::Receiver<updater::CheckResult>>,
+    update_info: Option<updater::UpdateInfo>,
+    update_notice: Option<String>,
 }
 
 impl App {
@@ -237,6 +241,9 @@ impl App {
             preload_rx,
             preload_pending: HashSet::new(),
             load_error: None,
+            update_rx: None,
+            update_info: None,
+            update_notice: None,
         }
     }
 
@@ -248,23 +255,34 @@ impl App {
         Icon::from_rgba(image.into_raw(), width, height).ok()
     }
 
-    pub(crate) fn update_window_title(&self) {
+    fn set_window_title(&self, base: &str) {
         let Some(window) = self.window else {
             return;
         };
 
+        match &self.update_notice {
+            Some(notice) => window.set_title(&format!("{base} - {notice}")),
+            None => window.set_title(base),
+        }
+    }
+
+    pub(crate) fn update_window_title(&self) {
+        if self.window.is_none() {
+            return;
+        }
+
         if let Some(error) = &self.load_error {
-            window.set_title(&format!("{error} - LumaView"));
+            self.set_window_title(&format!("{error} - LumaView"));
             return;
         }
 
         if !self.show_info {
-            window.set_title("LumaView");
+            self.set_window_title("LumaView");
             return;
         }
 
         let Some(path) = self.images.get(self.image_index) else {
-            window.set_title("LumaView");
+            self.set_window_title("LumaView");
             return;
         };
 
@@ -274,7 +292,7 @@ impl App {
             .unwrap_or("Unknown");
 
         let Some(image) = self.image.as_ref() else {
-            window.set_title(&format!("LumaView | {name}"));
+            self.set_window_title(&format!("LumaView | {name}"));
             return;
         };
 
@@ -303,7 +321,7 @@ impl App {
             format!(" | {} / {}", self.image_index + 1, self.images.len())
         };
 
-        window.set_title(&format!(
+        self.set_window_title(&format!(
             "{name} | {}x{} | {format} | {size}{position} - LumaView",
             image.width(),
             image.height()
@@ -330,6 +348,7 @@ impl App {
 impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.poll_preloads();
+        self.poll_update();
         const ZOOM_EPSILON: f64 = 0.001;
         const ZOOM_SMOOTHING: f64 = 0.28;
 
@@ -596,6 +615,8 @@ fn main() {
         app.build_gallery(&path);
         app.load_image(&path);
     }
+
+    app.start_update_check();
 
     event_loop.run_app(&mut app).expect("event loop failed");
 }

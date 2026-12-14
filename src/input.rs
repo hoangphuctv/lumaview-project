@@ -45,6 +45,11 @@ impl App {
             ));
         }
 
+        if code == KeyCode::KeyU && self.update_info.is_some() {
+            self.apply_update(event_loop);
+            return;
+        }
+
         if self.gallery_mode {
             match code {
                 KeyCode::Backquote => self.toggle_gallery(),

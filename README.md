@@ -25,6 +25,7 @@ Hỗ trợ:
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
 - Fullscreen
 - Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
+- Tự kiểm tra bản cập nhật từ GitHub Releases khi khởi động; nhấn `U` để tải và cài bản mới
 - Ảnh hỏng hoặc không thể đọc được hiển thị lỗi trên tiêu đề thay vì làm ứng dụng crash
 
 Phím tắt:
@@ -40,6 +41,7 @@ Phím tắt:
 - `R` / `L`: xoay ảnh
 - `S`: lưu ảnh đã xoay
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
+- `U`: tải và cài bản cập nhật khi có bản mới
 
 Công nghệ chính:
 - Rust
