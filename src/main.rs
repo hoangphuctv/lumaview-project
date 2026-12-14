@@ -274,7 +274,7 @@ impl App {
             .unwrap_or("Unknown");
 
         let Some(image) = self.image.as_ref() else {
-            window.set_title(&format!("XemAnh2 | {name}"));
+            window.set_title(&format!("LumaView | {name}"));
             return;
         };
 

@@ -6,7 +6,7 @@ LumaView là trình xem ảnh desktop nhẹ, nhanh và đa nền tảng.
 
 The window title always shows the current image's basic information:
 
-`XemAnh2 | filename | dimensions | format | file size | position`
+`LumaView | filename | dimensions | format | file size | position`
 
 Press `I` to toggle a detailed information panel directly inside the image view. Press `I` again to hide it.
 
