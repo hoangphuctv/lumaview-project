@@ -195,8 +195,7 @@ struct App {
     crop_active: bool,
     crop_ratio: crop::CropRatio,
     crop_rect: Option<(u32, u32, u32, u32)>,
-    crop_dragging: bool,
-    crop_drag_start: (f64, f64),
+    crop_drag: Option<crop::CropDrag>,
 }
 
 impl App {
@@ -263,8 +262,7 @@ impl App {
             crop_active: false,
             crop_ratio: crop::CropRatio::Square,
             crop_rect: None,
-            crop_dragging: false,
-            crop_drag_start: (0.0, 0.0),
+            crop_drag: None,
         }
     }
 
@@ -536,11 +534,13 @@ impl ApplicationHandler for App {
                 self.cursor_x = x;
                 self.cursor_y = y;
 
-                if self.crop_dragging {
+                if self.crop_drag.is_some() {
                     self.update_crop_drag();
                     if let Some(window) = self.window {
                         window.request_redraw();
                     }
+                } else if self.crop_active {
+                    self.update_crop_cursor_icon();
                 }
 
                 if self.picker_active && !self.gallery_mode {
@@ -566,14 +566,8 @@ impl ApplicationHandler for App {
 
                     if self.crop_active {
                         match state {
-                            winit::event::ElementState::Pressed => {
-                                self.crop_dragging = true;
-                                self.crop_drag_start = (self.cursor_x, self.cursor_y);
-                            }
-                            winit::event::ElementState::Released => {
-                                self.crop_dragging = false;
-                                self.update_crop_drag();
-                            }
+                            winit::event::ElementState::Pressed => self.start_crop_drag(),
+                            winit::event::ElementState::Released => self.finish_crop_drag(),
                         }
                         return;
                     }

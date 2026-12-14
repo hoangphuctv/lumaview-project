@@ -535,7 +535,16 @@ fn render_image(
         let cy = offset_y + (y as f64 * scale).round() as i64;
         let cw = (w as f64 * scale).round() as i64;
         let ch = (h as f64 * scale).round() as i64;
-        draw_crop_overlay(&mut buffer, size.width, size.height, cx, cy, cw, ch);
+        draw_crop_overlay(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale_factor,
+            cx,
+            cy,
+            cw,
+            ch,
+        );
     }
 
     if show_info {
@@ -561,28 +570,85 @@ fn render_image(
     }
 }
 
-fn draw_crop_overlay(buffer: &mut [u32], width: u32, height: u32, x: i64, y: i64, w: i64, h: i64) {
-    let right = x.saturating_add(w);
-    let bottom = y.saturating_add(h);
-    for py in y..=bottom {
-        if py < 0 || py >= height as i64 {
-            continue;
-        }
-        for px in [x, right] {
-            if px >= 0 && px < width as i64 {
-                buffer[(py as u32 * width + px as u32) as usize] = 0xFFFFFF;
-            }
+#[allow(clippy::too_many_arguments)]
+fn draw_crop_overlay(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    x: i64,
+    y: i64,
+    w: i64,
+    h: i64,
+) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+
+    let x0 = x.max(0).min(width as i64);
+    let x1 = (x + w).max(0).min(width as i64);
+    let y0 = y.max(0).min(height as i64);
+    let y1 = (y + h).max(0).min(height as i64);
+
+    // Keep the crop area untouched, darken everything outside it.
+    for py in 0..height as i64 {
+        let row_start = (py as u32 * width) as usize;
+        let row = &mut buffer[row_start..row_start + width as usize];
+        if py >= y0 && py < y1 && x0 < x1 {
+            dim_pixels(&mut row[..x0 as usize]);
+            dim_pixels(&mut row[x1 as usize..]);
+        } else {
+            dim_pixels(row);
         }
     }
-    for px in x..=right {
-        if px < 0 || px >= width as i64 {
-            continue;
+
+    let border = (2.0 * scale_factor).round().max(2.0) as i64;
+    let border_rects = [
+        (x, y, w, border),
+        (x, y + h - border, w, border),
+        (x, y, border, h),
+        (x + w - border, y, border, h),
+    ];
+    for (rx, ry, rw, rh) in border_rects {
+        if rw > 0 && rh > 0 {
+            draw_rect(
+                buffer, width, height, rx, ry, rw as u32, rh as u32, 0xf0f0f0,
+            );
         }
-        for py in [y, bottom] {
-            if py >= 0 && py < height as i64 {
-                buffer[(py as u32 * width + px as u32) as usize] = 0xFFFFFF;
-            }
-        }
+    }
+
+    let handle = (8.0 * scale_factor).round().clamp(6.0, 16.0) as i64;
+    let half = handle / 2;
+    let handles = [
+        (x, y),
+        (x + w, y),
+        (x, y + h),
+        (x + w, y + h),
+        (x + w / 2, y),
+        (x + w / 2, y + h),
+        (x, y + h / 2),
+        (x + w, y + h / 2),
+    ];
+    for (hx, hy) in handles {
+        draw_rect(
+            buffer,
+            width,
+            height,
+            hx - half,
+            hy - half,
+            handle as u32,
+            handle as u32,
+            0x4a90e2,
+        );
+    }
+}
+
+fn dim_pixels(pixels: &mut [u32]) {
+    for pixel in pixels {
+        let r = (((*pixel >> 16) & 0xff) * 45) / 100;
+        let g = (((*pixel >> 8) & 0xff) * 45) / 100;
+        let b = ((*pixel & 0xff) * 45) / 100;
+        *pixel = (r << 16) | (g << 8) | b;
     }
 }
 
@@ -758,5 +824,30 @@ mod tests {
         let mut buffer = vec![0u32; 400 * 300];
         draw_info_overlay(&mut buffer, 400, 300, 1.0, &[]);
         assert!(buffer.iter().all(|&pixel| pixel == 0));
+    }
+
+    #[test]
+    fn crop_overlay_keeps_inside_and_dims_outside() {
+        use super::draw_crop_overlay;
+
+        let (width, height) = (400u32, 300u32);
+        let mut buffer = vec![0xffffffu32; (width * height) as usize];
+        draw_crop_overlay(&mut buffer, width, height, 1.0, 50, 40, 100, 80);
+
+        let at = |x: u32, y: u32| buffer[(y * width + x) as usize];
+        assert_eq!(at(100, 80), 0xffffff, "crop area stays untouched");
+        assert_eq!(at(10, 10), 0x727272, "outside is dimmed");
+        assert_eq!(at(70, 40), 0xf0f0f0, "border");
+        assert_eq!(at(50, 40), 0x4a90e2, "corner handle");
+        assert_eq!(at(150, 120), 0x4a90e2, "opposite corner handle");
+    }
+
+    #[test]
+    fn crop_overlay_ignores_empty_rect() {
+        use super::draw_crop_overlay;
+
+        let mut buffer = vec![0xffffffu32; 100 * 100];
+        draw_crop_overlay(&mut buffer, 100, 100, 1.0, 10, 10, 0, 0);
+        assert!(buffer.iter().all(|&pixel| pixel == 0xffffff));
     }
 }

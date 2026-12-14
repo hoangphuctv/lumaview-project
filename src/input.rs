@@ -4,8 +4,12 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
 };
 
-use crate::crop::{CropRatio, centered_crop, crop_from_drag};
+use crate::crop::{
+    CropDrag, CropDragMode, CropHandle, CropHit, CropRatio, centered_crop, crop_from_drag,
+    hit_test, moved_crop, resized_crop,
+};
 use crate::{App, debug_log};
+use winit::window::CursorIcon;
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn rendered_pixel_at_cursor(
@@ -50,14 +54,14 @@ impl App {
 
     pub(crate) fn toggle_crop(&mut self) {
         self.crop_active = !self.crop_active;
-        self.crop_dragging = false;
+        self.crop_drag = None;
         if self.crop_active {
             self.picker_active = false;
             self.crop_rect = self
                 .crop_dimensions()
                 .map(|(width, height)| centered_crop(width, height, self.crop_ratio));
             self.status_notice = Some(format!(
-                "Crop {}: kéo chọn vùng, Enter lưu, Esc hủy",
+                "Crop {}: kéo chọn hoặc kéo cạnh/góc, Enter lưu, Esc hủy",
                 self.crop_ratio.label()
             ));
         } else {
@@ -66,6 +70,11 @@ impl App {
         }
         self.update_window_title();
         if let Some(window) = self.window {
+            window.set_cursor(if self.crop_active {
+                CursorIcon::Crosshair
+            } else {
+                CursorIcon::Default
+            });
             window.request_redraw();
         }
     }
@@ -75,11 +84,12 @@ impl App {
             return;
         }
         self.crop_ratio = ratio;
+        self.crop_drag = None;
         self.crop_rect = self
             .crop_dimensions()
             .map(|(width, height)| centered_crop(width, height, ratio));
         self.status_notice = Some(format!(
-            "Crop {}: kéo chọn vùng, Enter lưu, Esc hủy",
+            "Crop {}: kéo chọn hoặc kéo cạnh/góc, Enter lưu, Esc hủy",
             ratio.label()
         ));
         self.update_window_title();
@@ -150,32 +160,119 @@ impl App {
             (image.width(), image.height())
         };
         let size = window.inner_size();
-        let ox = size.width as f64 / window.scale_factor() / 2.0 - w as f64 * scale / 2.0
-            + self.pan_x * scale;
-        let oy = size.height as f64 / window.scale_factor() / 2.0 - h as f64 * scale / 2.0
-            + self.pan_y * scale;
+        let ox =
+            size.width as f64 / window.scale_factor() / 2.0 - w as f64 * scale / 2.0 + self.pan_x;
+        let oy =
+            size.height as f64 / window.scale_factor() / 2.0 - h as f64 * scale / 2.0 + self.pan_y;
         Some(((x - ox) / scale, (y - oy) / scale))
     }
 
+    fn crop_hit(&self) -> Option<CropHit> {
+        let scale = self.render_scale(self.zoom)?;
+        let point = self.crop_image_point(self.cursor_x, self.cursor_y)?;
+        let rect = self.crop_rect?;
+        hit_test(rect, point, 8.0 / scale.max(0.001))
+    }
+
+    pub(crate) fn start_crop_drag(&mut self) {
+        let Some(point) = self.crop_image_point(self.cursor_x, self.cursor_y) else {
+            return;
+        };
+        let Some((bounds_w, bounds_h)) = self.crop_dimensions() else {
+            return;
+        };
+        let rect = self.crop_rect.unwrap_or((0, 0, 0, 0));
+        let mode = match self.crop_hit() {
+            Some(CropHit::Resize(handle)) => CropDragMode::Resize(handle),
+            Some(CropHit::Move) => CropDragMode::Move,
+            None => CropDragMode::New,
+        };
+
+        if mode == CropDragMode::New {
+            let x = point.0.clamp(0.0, bounds_w.saturating_sub(1) as f64) as u32;
+            let y = point.1.clamp(0.0, bounds_h.saturating_sub(1) as f64) as u32;
+            self.crop_rect = Some((x, y, 1, 1));
+        }
+
+        self.crop_drag = Some(CropDrag {
+            mode,
+            start_image: point,
+            start_rect: rect,
+        });
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
     pub(crate) fn update_crop_drag(&mut self) {
-        if !self.crop_active || !self.crop_dragging {
+        if !self.crop_active {
             return;
         }
-        let Some(image) = self.image.as_ref() else {
+        let Some(drag) = self.crop_drag else {
             return;
         };
-        let (w, h) = if self.rotation.rem_euclid(360) == 90 || self.rotation.rem_euclid(360) == 270
-        {
-            (image.height(), image.width())
-        } else {
-            (image.width(), image.height())
+        let Some((bounds_w, bounds_h)) = self.crop_dimensions() else {
+            return;
         };
-        if let (Some(start), Some(end)) = (
-            self.crop_image_point(self.crop_drag_start.0, self.crop_drag_start.1),
-            self.crop_image_point(self.cursor_x, self.cursor_y),
-        ) {
-            self.crop_rect = Some(crop_from_drag(start, end, w, h, self.crop_ratio));
+        let Some(point) = self.crop_image_point(self.cursor_x, self.cursor_y) else {
+            return;
+        };
+
+        let bounds = (bounds_w, bounds_h);
+        let rect = match drag.mode {
+            CropDragMode::New => {
+                crop_from_drag(drag.start_image, point, bounds_w, bounds_h, self.crop_ratio)
+            }
+            CropDragMode::Move => moved_crop(
+                drag.start_rect,
+                point.0 - drag.start_image.0,
+                point.1 - drag.start_image.1,
+                bounds,
+            ),
+            CropDragMode::Resize(handle) => {
+                resized_crop(drag.start_rect, handle, point, bounds, self.crop_ratio)
+            }
+        };
+
+        self.crop_rect = Some(rect);
+    }
+
+    pub(crate) fn finish_crop_drag(&mut self) {
+        self.update_crop_drag();
+        self.crop_drag = None;
+
+        if let Some((_, _, width, height)) = self.crop_rect {
+            self.status_notice = Some(format!(
+                "Crop {}: {} x {} - Enter lưu, Esc hủy",
+                self.crop_ratio.label(),
+                width,
+                height
+            ));
         }
+        self.update_window_title();
+
+        if let Some(window) = self.window {
+            window.set_cursor(CursorIcon::Crosshair);
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn update_crop_cursor_icon(&self) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let icon = match self.crop_hit() {
+            Some(CropHit::Resize(handle)) => match handle {
+                CropHandle::TopLeft | CropHandle::BottomRight => CursorIcon::NwseResize,
+                CropHandle::TopRight | CropHandle::BottomLeft => CursorIcon::NeswResize,
+                CropHandle::Top | CropHandle::Bottom => CursorIcon::NsResize,
+                CropHandle::Left | CropHandle::Right => CursorIcon::EwResize,
+            },
+            Some(CropHit::Move) => CursorIcon::Move,
+            None => CursorIcon::Crosshair,
+        };
+        window.set_cursor(icon);
     }
 
     pub(crate) fn copy_picker_color(&mut self) {
