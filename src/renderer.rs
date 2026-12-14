@@ -1,4 +1,3 @@
-use font8x8::{BASIC_FONTS, UnicodeFonts};
 use image::RgbaImage;
 use softbuffer::Surface;
 use std::num::NonZeroU32;
@@ -91,7 +90,16 @@ impl App {
             .unwrap_or("?")
             .to_uppercase();
         let size = std::fs::metadata(path)
-            .map(|metadata| format_file_size(metadata.len()))
+            .map(|metadata| {
+                let bytes = metadata.len();
+                if bytes < 1024 {
+                    format!("{} B", bytes)
+                } else if bytes < 1024 * 1024 {
+                    format!("{:.1} KB", bytes as f64 / 1024.0)
+                } else {
+                    format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+                }
+            })
             .unwrap_or_else(|_| "?".to_string());
 
         lines.push(format!("File: {name}"));
@@ -514,6 +522,16 @@ fn render_image(
         );
     }
 
+    if show_info {
+        draw_info_overlay(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale_factor,
+            &info_lines,
+        );
+    }
+
     let present_start = Instant::now();
     buffer.present().expect("failed to present framebuffer");
     let present_time = present_start.elapsed();
@@ -524,5 +542,51 @@ fn render_image(
             render_start.elapsed().as_millis(),
             present_time.as_millis()
         ));
+    }
+}
+
+fn draw_info_overlay(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    info_lines: &[String],
+) {
+    let line_height = 14.0 * scale_factor;
+    let panel_width = 200.0 * scale_factor;
+    let panel_height = (line_height * info_lines.len() as f64) + 8.0;
+
+    // Draw semi-transparent background panel
+    let panel_x = 8;
+    let panel_y = 8;
+
+    for py in panel_y..(panel_y + panel_height as i64) {
+        for px in panel_x..(panel_x + panel_width as i64) {
+            if px >= 0
+                && px < (width as i64)
+                && py >= 0
+                && py < (height as i64)
+            {
+                let index = (py as u32 * width + px as u32) as usize;
+                buffer[index] = 0x303030;
+            }
+        }
+    }
+
+    // Draw text-like rectangles for each line (placeholder since no font rendering)
+    for (i, _) in info_lines.iter().enumerate() {
+        let y = panel_y + 4 + (i as f64 * line_height) as i64;
+        for py in y..y + 10 {
+            for px in panel_x..(panel_x + panel_width as i64) {
+                if px >= 0
+                    && px < (width as i64)
+                    && py >= 0
+                    && py < (height as i64)
+                {
+                    let index = (py as u32 * width + px as u32) as usize;
+                    buffer[index] = 0x505050;
+                }
+            }
+        }
     }
 }
