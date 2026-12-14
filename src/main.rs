@@ -92,6 +92,7 @@ mod image_io;
 mod input;
 mod metadata;
 mod renderer;
+mod scale;
 mod updater;
 mod view;
 
@@ -162,6 +163,7 @@ struct App {
     image_index: usize,
     zoom: f64,
     target_zoom: f64,
+    fit_to_window: bool,
     rotation: i32,
     pan_x: f64,
     pan_y: f64,
@@ -229,6 +231,7 @@ impl App {
             image_index: 0,
             zoom: 1.0,
             target_zoom: 1.0,
+            fit_to_window: true,
             rotation: 0,
             pan_x: 0.0,
             pan_y: 0.0,
@@ -500,6 +503,7 @@ impl ApplicationHandler for App {
 
                     self.zoom = 1.0;
                     self.target_zoom = 1.0;
+                    self.fit_to_window = true;
                     self.pan_x = 0.0;
                     self.pan_y = 0.0;
                     self.zoom_anchor = None;
@@ -663,6 +667,7 @@ fn main() {
     app.show_info = config.show_info;
     app.zoom = config.default_zoom.clamp(0.05, 20.0);
     app.target_zoom = app.zoom;
+    app.fit_to_window = (app.target_zoom - 1.0).abs() < f64::EPSILON;
 
     if let Some(path) = image_path {
         app.build_gallery(&path);

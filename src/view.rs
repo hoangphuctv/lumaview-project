@@ -1,8 +1,10 @@
+use crate::scale::fit_scale;
 use crate::{App, debug_log};
 
 impl App {
     pub(crate) fn reset_view(&mut self) {
         self.target_zoom = 1.0;
+        self.fit_to_window = true;
         self.rotation = 0;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
@@ -37,11 +39,9 @@ impl App {
         }
     }
 
-    pub(crate) fn render_scale(&self, zoom: f64) -> Option<f64> {
+    fn physical_scale(&self, zoom: f64) -> Option<f64> {
         let window = self.window?;
         let image = self.image.as_ref()?;
-
-        let scale_factor = window.scale_factor();
         let size = window.inner_size();
 
         let (src_w, src_h) = match self.rotation.rem_euclid(360) {
@@ -53,16 +53,23 @@ impl App {
             return None;
         }
 
-        let logical_width = size.width as f64 / scale_factor;
-        let logical_height = size.height as f64 / scale_factor;
-
-        let fit_scale = (logical_width / src_w as f64).min(logical_height / src_h as f64);
-
-        Some(if (zoom - 1.0).abs() < f64::EPSILON {
-            fit_scale.min(1.0)
+        Some(if self.fit_to_window {
+            fit_scale(src_w, src_h, size.width, size.height)
         } else {
             zoom
         })
+    }
+
+    /// Scale in logical units, used by pan and crop math.
+    pub(crate) fn render_scale(&self, zoom: f64) -> Option<f64> {
+        let scale_factor = self.window?.scale_factor();
+        self.physical_scale(zoom).map(|scale| scale / scale_factor)
+    }
+
+    pub(crate) fn zoom_percent(&self) -> f64 {
+        self.physical_scale(self.zoom)
+            .map(|scale| scale * 100.0)
+            .unwrap_or(self.zoom * 100.0)
     }
 
     pub(crate) fn update_zoom_anchor(&mut self) {
@@ -90,50 +97,34 @@ impl App {
 
     pub(crate) fn zoom_by(&mut self, factor: f64) {
         self.zoom_anchor = None;
-        let old_zoom = self.target_zoom;
-        let new_zoom = (old_zoom * factor).clamp(0.05, 20.0);
+        let old_scale = self.physical_scale(self.target_zoom).unwrap_or(1.0);
+        let new_zoom = (old_scale * factor).clamp(0.05, 20.0);
 
-        if let (Some(window), Some(image)) = (self.window, self.image.as_ref()) {
+        // Leaving fit mode: animate from the scale that is currently shown
+        // instead of jumping to zoom == 1.0.
+        if self.fit_to_window {
+            self.zoom = old_scale;
+            self.fit_to_window = false;
+        }
+
+        if let Some(window) = self.window
+            && old_scale > 0.0
+            && new_zoom > 0.0
+        {
             let scale_factor = window.scale_factor();
-
-            let (src_w, src_h) = match self.rotation.rem_euclid(360) {
-                90 | 270 => (image.height(), image.width()),
-                _ => (image.width(), image.height()),
-            };
-
             let size = window.inner_size();
-            let fit_scale = if src_w == 0 || src_h == 0 {
-                1.0
-            } else {
-                (size.width as f64 / src_w as f64).min(size.height as f64 / src_h as f64)
-            };
+            let logical_width = size.width as f64 / scale_factor;
+            let logical_height = size.height as f64 / scale_factor;
+            let center_x = logical_width / 2.0;
+            let center_y = logical_height / 2.0;
 
-            let old_scale = if (old_zoom - 1.0).abs() < f64::EPSILON {
-                fit_scale.min(scale_factor)
-            } else {
-                old_zoom * scale_factor
-            };
+            let cursor_dx = self.cursor_x - center_x;
+            let cursor_dy = self.cursor_y - center_y;
 
-            let new_scale = if (new_zoom - 1.0).abs() < f64::EPSILON {
-                fit_scale.min(scale_factor)
-            } else {
-                new_zoom * scale_factor
-            };
+            let scale_ratio = new_zoom / old_scale;
 
-            if old_scale > 0.0 && new_scale > 0.0 {
-                let logical_width = size.width as f64 / scale_factor;
-                let logical_height = size.height as f64 / scale_factor;
-                let center_x = logical_width / 2.0;
-                let center_y = logical_height / 2.0;
-
-                let cursor_dx = self.cursor_x - center_x;
-                let cursor_dy = self.cursor_y - center_y;
-
-                let scale_ratio = new_scale / old_scale;
-
-                self.pan_x = cursor_dx - (cursor_dx - self.pan_x) * scale_ratio;
-                self.pan_y = cursor_dy - (cursor_dy - self.pan_y) * scale_ratio;
-            }
+            self.pan_x = cursor_dx - (cursor_dx - self.pan_x) * scale_ratio;
+            self.pan_y = cursor_dy - (cursor_dy - self.pan_y) * scale_ratio;
         }
 
         self.target_zoom = new_zoom;
@@ -177,7 +168,16 @@ impl App {
 
         self.zoom_anchor = Some((self.cursor_x, self.cursor_y, image_x, image_y));
 
-        self.target_zoom = (self.target_zoom * factor).clamp(0.05, 20.0);
+        let base = self
+            .physical_scale(self.target_zoom)
+            .unwrap_or(self.target_zoom);
+
+        if self.fit_to_window {
+            self.zoom = base;
+            self.fit_to_window = false;
+        }
+
+        self.target_zoom = (base * factor).clamp(0.05, 20.0);
 
         if self.verbose {
             debug_log(format!(

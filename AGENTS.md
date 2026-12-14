@@ -61,7 +61,11 @@ Khi thêm shortcut mới, cập nhật README nếu đó là chức năng ngư�
 
 Ảnh được scale theo kích thước cửa sổ và `zoom`.
 
-`zoom = 1.0` tương ứng với trạng thái fit-to-window.
+Ảnh lớn hơn cửa sổ được thu nhỏ cho vừa; ảnh nhỏ hơn hiển thị đúng kích thước
+thật (1 pixel ảnh = 1 pixel màn hình), không tự phóng to.
+
+`zoom = 1.0` là trạng thái fit mặc định. Khi người dùng zoom, `zoom` là tỉ lệ
+so với kích thước thật của ảnh.
 
 Khi ảnh lớn hơn viewport, renderer phải clipping an toàn. Không được dùng phép toán unsigned có thể gây underflow khi offset âm.
 

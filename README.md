@@ -18,6 +18,7 @@ Hỗ trợ:
 - Điều hướng ảnh trong cùng thư mục
 - Gallery bằng phím `` ` `` với thumbnail chỉ tải trong vùng hiển thị
 - Zoom bằng phím hoặc chuột
+- Ảnh nhỏ hơn cửa sổ hiển thị đúng kích thước thật (1 pixel ảnh = 1 pixel màn hình), không tự phóng to
 - `I`: hiển thị/ẩn thông tin ảnh trên tiêu đề cửa sổ
 - `R` / `L`: xoay ảnh 90° theo chiều kim đồng hồ / ngược chiều kim đồng hồ
 - `S`: lưu bản xoay thành ảnh PNG mới trong cùng thư mục

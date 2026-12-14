@@ -6,6 +6,7 @@ use std::num::NonZeroU32;
 use std::time::Instant;
 use winit::window::Window;
 
+use crate::scale::fit_scale;
 use crate::{App, debug_log};
 
 static INFO_FONT: Lazy<Option<FontRef<'static>>> = Lazy::new(|| {
@@ -66,6 +67,7 @@ impl App {
             surface,
             rgba,
             self.zoom,
+            self.fit_to_window,
             self.pan_x,
             self.pan_y,
             (self.zoom - self.target_zoom).abs() > 0.001,
@@ -132,7 +134,7 @@ impl App {
             self.image_index + 1,
             self.images.len()
         ));
-        lines.push(format!("Zoom: {:.0}%", self.zoom * 100.0));
+        lines.push(format!("Zoom: {:.0}%", self.zoom_percent()));
         lines.push(format!("Rotation: {} deg", self.rotation));
 
         if self.gif_frames.len() > 1 {
@@ -332,6 +334,7 @@ fn render_image(
     surface: &mut Surface<&Window, &Window>,
     image: &RgbaImage,
     zoom: f64,
+    fit_to_window: bool,
     pan_x: f64,
     pan_y: f64,
     zoom_animating: bool,
@@ -381,19 +384,14 @@ fn render_image(
     let src_w = rgba.width();
     let src_h = rgba.height();
 
-    let fit_scale = (size.width as f64 / src_w as f64).min(size.height as f64 / src_h as f64);
-
-    // zoom == 1.0 is the untouched/default state:
-    // - show images at native size when they fit;
-    // - downscale large images only when necessary;
-    // - never upscale automatically.
-    //
-    // Once the user changes zoom, `zoom` is an explicit scale relative
-    // to the image's native resolution rather than relative to fit-to-window.
-    let scale = if (zoom - 1.0).abs() < f64::EPSILON {
-        fit_scale.min(scale_factor)
+    // In fit mode, show images at native size (1 image pixel = 1 screen
+    // pixel) when they fit and downscale large images only when necessary:
+    // never upscale automatically. Outside fit mode, `zoom` is an explicit
+    // scale relative to the image's native resolution.
+    let scale = if fit_to_window {
+        fit_scale(src_w, src_h, size.width, size.height)
     } else {
-        zoom * scale_factor
+        zoom
     };
 
     let dst_w = (src_w as f64 * scale).round() as u32;
@@ -488,24 +486,30 @@ fn render_image(
         let resized_width = resized.width() as usize;
         let resized_raw = resized.as_raw();
 
-        for y in 0..dst_h {
-            let dest_y = offset_y + y as i64;
-            if dest_y < 0 || dest_y >= size.height as i64 {
-                continue;
-            }
+        let x_start = (-offset_x).max(0).min(dst_w as i64) as u32;
+        let x_end = dst_w.min((size.width as i64 - offset_x).max(0) as u32);
 
-            for x in 0..dst_w {
-                let dest_x = offset_x + x as i64;
-                if dest_x < 0 || dest_x >= size.width as i64 {
+        if x_start < x_end {
+            let dest_x_start = offset_x + x_start as i64;
+            let copy_width = (x_end - x_start) as usize;
+
+            for y in 0..dst_h {
+                let dest_y = offset_y + y as i64;
+                if dest_y < 0 || dest_y >= size.height as i64 {
                     continue;
                 }
 
-                let src_index = (y as usize * resized_width + x as usize) * 4;
-                let pixel = &resized_raw[src_index..src_index + 4];
+                let row_start = (y as usize * resized_width + x_start as usize) * 4;
+                let row_end = row_start + copy_width * 4;
+                let dest_start = (dest_y as u32 * size.width + dest_x_start as u32) as usize;
+                let dest_end = dest_start + copy_width;
 
-                let index = (dest_y as u32 * size.width + dest_x as u32) as usize;
-                buffer[index] =
-                    ((pixel[0] as u32) << 16) | ((pixel[1] as u32) << 8) | pixel[2] as u32;
+                for (pixel, rgba) in buffer[dest_start..dest_end]
+                    .iter_mut()
+                    .zip(resized_raw[row_start..row_end].as_chunks::<4>().0)
+                {
+                    *pixel = ((rgba[0] as u32) << 16) | ((rgba[1] as u32) << 8) | rgba[2] as u32;
+                }
             }
         }
 
