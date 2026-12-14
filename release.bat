@@ -58,6 +58,12 @@ if errorlevel 1 (
     exit /b 1
 )
 
+git push origin HEAD
+if errorlevel 1 (
+    echo ERROR: Failed to push release commit.
+    exit /b 1
+)
+
 echo [6/6] Uploading GitHub release...
 where gh >nul 2>&1
 if errorlevel 1 (
