@@ -962,6 +962,7 @@ dependencies = [
  "image",
  "kamadak-exif",
  "once_cell",
+ "ring",
  "serde",
  "serde_json",
  "softbuffer",

@@ -1,3 +1,4 @@
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::mpsc;
@@ -18,6 +19,7 @@ pub(crate) struct UpdateInfo {
     pub release_url: String,
     pub asset_url: Option<String>,
     pub asset_name: Option<String>,
+    pub digest: Option<String>,
 }
 
 pub(crate) enum CheckResult {
@@ -38,6 +40,8 @@ struct Release {
 struct Asset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    digest: Option<String>,
 }
 
 fn check_for_update() -> CheckResult {
@@ -75,6 +79,7 @@ fn check_for_update() -> CheckResult {
         release_url: release.html_url,
         asset_url: asset.map(|asset| asset.browser_download_url.clone()),
         asset_name: asset.map(|asset| asset.name.clone()),
+        digest: asset.and_then(|asset| asset.digest.clone()),
     })
 }
 
@@ -102,6 +107,9 @@ fn download_installer(info: &UpdateInfo) -> Result<PathBuf, String> {
     if !url.starts_with("https://") {
         return Err(format!("refusing non-https download: {url}"));
     }
+    let Some(expected) = info.digest.as_deref().and_then(expected_sha256) else {
+        return Err("missing or unsupported asset digest".to_string());
+    };
 
     let name = info
         .asset_name
@@ -116,9 +124,40 @@ fn download_installer(info: &UpdateInfo) -> Result<PathBuf, String> {
 
     let mut reader = response.into_reader();
     let mut file = std::fs::File::create(&path).map_err(|error| format!("create temp: {error}"))?;
-    std::io::copy(&mut reader, &mut file).map_err(|error| format!("write download: {error}"))?;
+    let mut hasher = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = [0u8; 64 * 1024];
+
+    loop {
+        let read = reader
+            .read(&mut buffer)
+            .map_err(|error| format!("read download: {error}"))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+        file.write_all(&buffer[..read])
+            .map_err(|error| format!("write download: {error}"))?;
+    }
+
+    if hasher.finish().as_ref() != expected.as_slice() {
+        let _ = std::fs::remove_file(&path);
+        return Err("download checksum mismatch".to_string());
+    }
 
     Ok(path)
+}
+
+fn expected_sha256(digest: &str) -> Option<Vec<u8>> {
+    let hex = digest.strip_prefix("sha256:")?;
+    if hex.len() != 64 {
+        return None;
+    }
+
+    let mut bytes = Vec::with_capacity(32);
+    for chunk in hex.as_bytes().chunks_exact(2) {
+        bytes.push(u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?);
+    }
+    Some(bytes)
 }
 
 fn launch_installer(path: &PathBuf) -> Result<(), String> {
@@ -235,8 +274,9 @@ impl App {
             },
             Err(error) => {
                 debug_log(format!("[DEBUG] update download failed: {error}"));
-                self.update_notice = Some("Update download failed".to_string());
+                self.update_notice = Some("Update failed - opening page".to_string());
                 self.update_window_title();
+                let _ = open_in_browser(&info.release_url);
             }
         }
     }
@@ -266,5 +306,20 @@ mod tests {
     fn rejects_malformed_versions() {
         assert!(!is_newer("not-a-version", "0.1.8"));
         assert!(!is_newer("0.1.8", ""));
+    }
+
+    #[test]
+    fn parses_sha256_digest() {
+        let bytes = expected_sha256(
+            "sha256:000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+        )
+        .expect("valid digest");
+        assert_eq!(bytes.len(), 32);
+        assert_eq!(bytes[0], 0x00);
+        assert_eq!(bytes[31], 0x1f);
+
+        assert!(expected_sha256("md5:abcdef").is_none());
+        assert!(expected_sha256("sha256:xyz").is_none());
+        assert!(expected_sha256("sha256:00").is_none());
     }
 }
