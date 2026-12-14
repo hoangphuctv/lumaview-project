@@ -50,7 +50,7 @@ Phím tắt:
 - Kéo chuột: pan ảnh khi zoom
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
 - `P`: bật/tắt Quick Color Picker
-- `C`: bật/tắt Instant Crop; kéo cạnh/góc để resize khung, kéo bên trong để di chuyển; `1` / `2` / `3` / `F`: tỷ lệ crop; `Enter`: lưu crop thành file mới; `Esc`: hủy crop
+- `C`: bật/tắt Instant Crop; kéo cạnh/góc để resize khung, kéo bên trong để di chuyển; `1` / `2` / `3` / `F`: chọn tỷ lệ crop (nhấn khi chưa crop cũng tự bật crop); `Enter`: lưu crop thành file mới; `Esc`: hủy crop
 - Khi picker bật, `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
 - `U`: tải và cài bản cập nhật khi có bản mới
 

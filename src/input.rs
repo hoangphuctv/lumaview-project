@@ -61,7 +61,7 @@ impl App {
                 .crop_dimensions()
                 .map(|(width, height)| centered_crop(width, height, self.crop_ratio));
             self.status_notice = Some(format!(
-                "Crop {}: kéo chọn hoặc kéo cạnh/góc, Enter lưu, Esc hủy",
+                "Crop {}: kéo chọn hoặc kéo cạnh/góc, 1/2/3/F đổi tỷ lệ, Enter lưu, Esc hủy",
                 self.crop_ratio.label()
             ));
         } else {
@@ -79,6 +79,19 @@ impl App {
         }
     }
 
+    pub(crate) fn choose_crop_ratio(&mut self, ratio: CropRatio) {
+        if !self.crop_active {
+            if self.image.is_none() {
+                return;
+            }
+            // Picking a ratio from the normal view starts crop mode with it.
+            self.crop_ratio = ratio;
+            self.toggle_crop();
+            return;
+        }
+        self.set_crop_ratio(ratio);
+    }
+
     pub(crate) fn set_crop_ratio(&mut self, ratio: CropRatio) {
         if !self.crop_active {
             return;
@@ -89,7 +102,7 @@ impl App {
             .crop_dimensions()
             .map(|(width, height)| centered_crop(width, height, ratio));
         self.status_notice = Some(format!(
-            "Crop {}: kéo chọn hoặc kéo cạnh/góc, Enter lưu, Esc hủy",
+            "Crop {}: kéo chọn hoặc kéo cạnh/góc, 1/2/3/F đổi tỷ lệ, Enter lưu, Esc hủy",
             ratio.label()
         ));
         self.update_window_title();
@@ -399,10 +412,10 @@ impl App {
                 self.copy_image_to_clipboard();
             }
             KeyCode::KeyC => self.toggle_crop(),
-            KeyCode::Digit1 => self.set_crop_ratio(CropRatio::Square),
-            KeyCode::Digit2 => self.set_crop_ratio(CropRatio::FourThree),
-            KeyCode::Digit3 => self.set_crop_ratio(CropRatio::SixteenNine),
-            KeyCode::KeyF => self.set_crop_ratio(CropRatio::Free),
+            KeyCode::Digit1 => self.choose_crop_ratio(CropRatio::Square),
+            KeyCode::Digit2 => self.choose_crop_ratio(CropRatio::FourThree),
+            KeyCode::Digit3 => self.choose_crop_ratio(CropRatio::SixteenNine),
+            KeyCode::KeyF => self.choose_crop_ratio(CropRatio::Free),
             KeyCode::Enter if self.crop_active => self.save_crop(),
             KeyCode::KeyV
                 if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
@@ -503,6 +516,33 @@ mod tests {
         assert_eq!(
             rendered_pixel_at_cursor(0.0, 0.0, 20, 20, 1.0, 0.0, 0.0, 2, 2, &[0; 16]),
             None
+        );
+    }
+
+    #[test]
+    fn choosing_ratio_starts_crop_mode_with_that_ratio() {
+        use crate::App;
+        use crate::crop::{CropRatio, centered_crop};
+        use std::sync::Arc;
+
+        let mut app = App::new();
+        app.image = Some(Arc::new(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::new(160, 100),
+        )));
+
+        app.choose_crop_ratio(CropRatio::SixteenNine);
+        assert!(app.crop_active);
+        assert_eq!(app.crop_ratio, CropRatio::SixteenNine);
+        assert_eq!(
+            app.crop_rect,
+            Some(centered_crop(160, 100, CropRatio::SixteenNine))
+        );
+
+        app.choose_crop_ratio(CropRatio::FourThree);
+        assert_eq!(app.crop_ratio, CropRatio::FourThree);
+        assert_eq!(
+            app.crop_rect,
+            Some(centered_crop(160, 100, CropRatio::FourThree))
         );
     }
 }
