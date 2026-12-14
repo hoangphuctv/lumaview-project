@@ -154,7 +154,8 @@ fn expected_sha256(digest: &str) -> Option<Vec<u8>> {
     }
 
     let mut bytes = Vec::with_capacity(32);
-    for chunk in hex.as_bytes().chunks_exact(2) {
+    let (chunks, _) = hex.as_bytes().as_chunks::<2>();
+    for chunk in chunks {
         bytes.push(u8::from_str_radix(std::str::from_utf8(chunk).ok()?, 16).ok()?);
     }
     Some(bytes)
