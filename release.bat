@@ -42,11 +42,11 @@ if not exist "%ISCC%" (
 )
 
 set "LUMAVIEW_VERSION=%VERSION%"
-"%ISCC%" installer.iss
+"%ISCC%" /F"lumaview-%VERSION%-setup" installer.iss
 if errorlevel 1 exit /b 1
 
 echo [5/6] Committing release version...
-git add Cargo.toml
+git add Cargo.toml Cargo.lock
 git diff --cached --quiet -- Cargo.toml
 if not errorlevel 1 (
     echo ERROR: No Cargo.toml changes staged for release commit.
