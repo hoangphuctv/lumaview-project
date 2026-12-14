@@ -27,7 +27,9 @@ impl App {
             }
         }
 
-        self.image = Some(self.gif_frames[self.gif_frame_index].clone());
+        self.image = Some(std::sync::Arc::new(
+            self.gif_frames[self.gif_frame_index].clone(),
+        ));
         self.render_rgba = None;
         self.render_scaled = None;
         self.render_scaled_size = None;

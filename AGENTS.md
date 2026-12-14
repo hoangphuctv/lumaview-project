@@ -2,7 +2,7 @@
 
 ## Project
 
-XemAnh2 là trình xem ảnh desktop nhẹ, đa nền tảng, viết bằng Rust.
+LumaView là trình xem ảnh desktop nhẹ, đa nền tảng, viết bằng Rust.
 
 Mục tiêu chính:
 - Nhẹ và khởi động nhanh.

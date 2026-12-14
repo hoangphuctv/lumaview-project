@@ -237,6 +237,7 @@ impl App {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_rect(
     buffer: &mut [u32],
     width: u32,
@@ -305,118 +306,7 @@ fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: 
     }
 }
 
-fn format_file_size(bytes: u64) -> String {
-    if bytes < 1024 {
-        format!("{bytes} B")
-    } else if bytes < 1024 * 1024 {
-        format!("{:.1} KB", bytes as f64 / 1024.0)
-    } else if bytes < 1024 * 1024 * 1024 {
-        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
-    } else {
-        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
-    }
-}
-
-fn draw_info_overlay(buffer: &mut [u32], width: u32, height: u32, scale: f64, lines: &[String]) {
-    if lines.is_empty() || width < 100 || height < 100 {
-        return;
-    }
-
-    let ui_scale = scale.clamp(1.0, 2.0);
-    let padding = (24.0 * ui_scale).round() as u32;
-    let char_scale = ui_scale.round() as u32;
-    let line_height = 10 * char_scale + 8 * char_scale;
-    let max_chars = lines
-        .iter()
-        .map(|line| line.chars().count())
-        .max()
-        .unwrap_or(0);
-    let panel_width =
-        ((max_chars as u32 * 8 * char_scale) + padding * 2).min(width.saturating_sub(32));
-    let panel_height =
-        ((lines.len() as u32 * line_height) + padding * 2).min(height.saturating_sub(32));
-
-    let panel_x = ((width - panel_width) / 2) as i64;
-    let panel_y = ((height - panel_height) / 2) as i64;
-
-    draw_rect(
-        buffer,
-        width,
-        height,
-        panel_x,
-        panel_y,
-        panel_width,
-        panel_height,
-        0x181818,
-    );
-
-    draw_rect(
-        buffer,
-        width,
-        height,
-        panel_x,
-        panel_y,
-        panel_width,
-        (2 * char_scale).max(2),
-        0x4a90e2,
-    );
-
-    let text_color = 0xe8e8e8;
-    let text_x = panel_x + padding as i64;
-    let mut text_y = panel_y + padding as i64;
-
-    for line in lines {
-        draw_text(
-            buffer, width, height, text_x, text_y, line, char_scale, text_color,
-        );
-        text_y += line_height as i64;
-        if text_y >= panel_y + panel_height as i64 {
-            break;
-        }
-    }
-}
-
-fn draw_text(
-    buffer: &mut [u32],
-    width: u32,
-    height: u32,
-    x: i64,
-    y: i64,
-    text: &str,
-    scale: u32,
-    color: u32,
-) {
-    let mut cursor_x = x;
-
-    for ch in text.chars() {
-        let glyph = BASIC_FONTS
-            .get(ch)
-            .or_else(|| BASIC_FONTS.get('?'))
-            .unwrap();
-
-        for (row, bits) in glyph.iter().enumerate() {
-            for col in 0..8 {
-                if bits & (1 << col) == 0 {
-                    continue;
-                }
-
-                draw_rect(
-                    buffer,
-                    width,
-                    height,
-                    cursor_x + col * scale as i64,
-                    y + row as i64 * scale as i64,
-                    scale,
-                    scale,
-                    color,
-                );
-            }
-        }
-
-        cursor_x += 8 * scale as i64;
-    }
-}
-
+#[allow(clippy::too_many_arguments)]
 fn render_image(
     window: &Window,
     surface: &mut Surface<&Window, &Window>,

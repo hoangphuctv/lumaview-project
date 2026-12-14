@@ -2,12 +2,12 @@
 
 use softbuffer::{Context, Surface};
 use std::{
-    collections::HashMap,
-    env,
+    collections::{HashMap, HashSet, VecDeque},
+    env, fs,
     fs::OpenOptions,
     io::Write,
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 use winit::{
@@ -17,6 +17,74 @@ use winit::{
     window::{Icon, Window, WindowId},
 };
 
+const CONFIG_DIR: &str = ".config";
+const CONFIG_FILE: &str = "lumaview.json";
+
+fn config_path() -> PathBuf {
+    let mut path = dirs::config_dir().unwrap_or_else(|| PathBuf::from(CONFIG_DIR));
+    path.push(CONFIG_FILE);
+    path
+}
+
+#[derive(serde::Deserialize, serde::Serialize, Debug, Clone)]
+struct Config {
+    last_pictures_folder: Option<PathBuf>,
+    default_zoom: f64,
+    show_info: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            last_pictures_folder: None,
+            default_zoom: 1.0,
+            show_info: false,
+        }
+    }
+}
+
+fn load_config() -> Config {
+    let path = config_path();
+    if path.exists()
+        && let Ok(content) = fs::read_to_string(&path)
+        && let Ok(config) = serde_json::from_str::<Config>(&content)
+    {
+        return config;
+    }
+    Config::default()
+}
+
+fn save_config(config: &Config) {
+    let path = config_path();
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(content) = serde_json::to_string_pretty(config) {
+        let _ = fs::write(&path, content);
+    }
+}
+
+fn first_image_in_directory(directory: &PathBuf) -> Option<PathBuf> {
+    const EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "tga"];
+
+    let mut images: Vec<PathBuf> = std::fs::read_dir(directory)
+        .ok()?
+        .filter_map(Result::ok)
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_file()
+                && path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .map(|ext| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
+                    .unwrap_or(false)
+        })
+        .collect();
+
+    images.sort_by_key(|path| path.file_name().map(|name| name.to_ascii_lowercase()));
+    images.into_iter().next()
+}
+
 mod animation;
 mod gallery;
 mod image_io;
@@ -25,14 +93,20 @@ mod renderer;
 mod view;
 
 static DEBUG_LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
+static DEBUG_STDOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-fn init_debug_log(enabled: bool) {
+static APP_CONFIG: once_cell::sync::Lazy<std::sync::Mutex<Config>> =
+    once_cell::sync::Lazy::new(|| std::sync::Mutex::new(Config::default()));
+
+fn init_debug_log(enabled: bool, stdout: bool) {
+    DEBUG_STDOUT.store(stdout, std::sync::atomic::Ordering::Relaxed);
+
     if !enabled {
         return;
     }
 
     let path = match env::current_dir() {
-        Ok(dir) => dir.join("xemanh2.log"),
+        Ok(dir) => dir.join("lumaview.log"),
         Err(_) => return,
     };
 
@@ -50,6 +124,10 @@ fn init_debug_log(enabled: bool) {
 }
 
 fn debug_log(message: String) {
+    if DEBUG_STDOUT.load(std::sync::atomic::Ordering::Relaxed) {
+        println!("{message}");
+    }
+
     if let Some(file) = DEBUG_LOG.lock().unwrap().as_mut() {
         let _ = writeln!(file, "{message}");
         let _ = file.flush();
@@ -66,7 +144,7 @@ struct App {
     window: Option<&'static Window>,
     surface: Option<Surface<&'static Window, &'static Window>>,
     surface_size: Option<(u32, u32)>,
-    image: Option<image::DynamicImage>,
+    image: Option<Arc<image::DynamicImage>>,
     modifiers: Modifiers,
     render_rgba: Option<image::RgbaImage>,
     render_rgba_rotation: i32,
@@ -96,10 +174,28 @@ struct App {
     gallery_mode: bool,
     gallery_scroll: f64,
     gallery_thumbnails: HashMap<PathBuf, image::RgbaImage>,
+    recent_images: Vec<PathBuf>,
+    decoded_cache: HashMap<PathBuf, Arc<image::DynamicImage>>,
+    decoded_cache_order: VecDeque<PathBuf>,
+    preload_tx: mpsc::SyncSender<PathBuf>,
+    preload_rx: mpsc::Receiver<(PathBuf, Result<image::DynamicImage, String>)>,
+    preload_pending: HashSet<PathBuf>,
+    load_error: Option<String>,
 }
 
 impl App {
     fn new() -> Self {
+        let (preload_tx, preload_jobs) = mpsc::sync_channel(2);
+        let (preload_results, preload_rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(path) = preload_jobs.recv() {
+                let result = image::ImageReader::open(&path)
+                    .map_err(|error| error.to_string())
+                    .and_then(|reader| reader.decode().map_err(|error| error.to_string()));
+                let _ = preload_results.send((path, result));
+            }
+        });
+
         Self {
             window: None,
             surface: None,
@@ -134,6 +230,13 @@ impl App {
             gallery_mode: false,
             gallery_scroll: 0.0,
             gallery_thumbnails: HashMap::new(),
+            recent_images: Vec::new(),
+            decoded_cache: HashMap::new(),
+            decoded_cache_order: VecDeque::new(),
+            preload_tx,
+            preload_rx,
+            preload_pending: HashSet::new(),
+            load_error: None,
         }
     }
 
@@ -150,8 +253,18 @@ impl App {
             return;
         };
 
+        if let Some(error) = &self.load_error {
+            window.set_title(&format!("{error} - LumaView"));
+            return;
+        }
+
+        if !self.show_info {
+            window.set_title("LumaView");
+            return;
+        }
+
         let Some(path) = self.images.get(self.image_index) else {
-            window.set_title("XemAnh2");
+            window.set_title("LumaView");
             return;
         };
 
@@ -191,15 +304,32 @@ impl App {
         };
 
         window.set_title(&format!(
-            "XemAnh2 | {name} | {}x{} | {format} | {size}{position}",
+            "{name} | {}x{} | {format} | {size}{position} - LumaView",
             image.width(),
             image.height()
         ));
+    }
+
+    fn save_config(&self) {
+        let last_pictures_folder = self
+            .images
+            .get(self.image_index)
+            .and_then(|path| path.parent())
+            .map(PathBuf::from);
+        let config = Config {
+            last_pictures_folder,
+            default_zoom: self.target_zoom,
+            show_info: self.show_info,
+        };
+
+        save_config(&config);
+        *APP_CONFIG.lock().unwrap() = config;
     }
 }
 
 impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.poll_preloads();
         const ZOOM_EPSILON: f64 = 0.001;
         const ZOOM_SMOOTHING: f64 = 0.28;
 
@@ -249,7 +379,7 @@ impl ApplicationHandler for App {
             event_loop
                 .create_window(
                     Window::default_attributes()
-                        .with_title("XemAnh2")
+                        .with_title("LumaView")
                         .with_inner_size(winit::dpi::LogicalSize::new(1200.0, 800.0))
                         .with_window_icon(Self::load_window_icon()),
                 )
@@ -277,7 +407,10 @@ impl ApplicationHandler for App {
         event: WindowEvent,
     ) {
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => {
+                self.save_config();
+                event_loop.exit();
+            }
 
             WindowEvent::RedrawRequested => {
                 self.render();
@@ -298,11 +431,31 @@ impl ApplicationHandler for App {
             }
 
             WindowEvent::DroppedFile(path) => {
-                if let Some(path) = path.to_str() {
+                let path_str = path.to_str();
+                if let Some(path) = path_str {
                     debug_log!("[DEBUG] dropped file: {}", path);
                     self.gallery_mode = false;
-                    self.build_gallery(path);
+
+                    // Check if it's a directory or a file
+                    let path_obj = std::path::Path::new(path);
+
+                    if path_obj.is_dir() {
+                        // Build gallery from directory
+                        self.build_gallery(path);
+                        // Load first image from the gallery - need to get index after build
+                        self.image_index = 0;
+                    } else {
+                        // Single file - load it
+                        self.build_gallery(path);
+                        self.image_index = self
+                            .images
+                            .iter()
+                            .position(|image| image == path_obj)
+                            .unwrap_or(0);
+                    }
+
                     self.load_image(path);
+
                     self.zoom = 1.0;
                     self.target_zoom = 1.0;
                     self.pan_x = 0.0;
@@ -341,11 +494,10 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == winit::event::MouseButton::Left {
                     if self.gallery_mode {
-                        if state == winit::event::ElementState::Pressed {
-                            if let Some(index) = self.gallery_index_at(self.cursor_x, self.cursor_y)
-                            {
-                                self.open_gallery_index(index);
-                            }
+                        if state == winit::event::ElementState::Pressed
+                            && let Some(index) = self.gallery_index_at(self.cursor_x, self.cursor_y)
+                        {
+                            self.open_gallery_index(index);
                         }
                         return;
                     }
@@ -386,11 +538,16 @@ impl ApplicationHandler for App {
 
 fn main() {
     let mut verbose = false;
+    let mut stdout_log = false;
     let mut image_path: Option<String> = None;
 
     for arg in env::args().skip(1) {
         match arg.as_str() {
             "-v" | "--verbose" => verbose = true,
+            "-vv" => {
+                verbose = true;
+                stdout_log = true;
+            }
             _ if image_path.is_none() => image_path = Some(arg),
             _ => {
                 debug_log!("error: unexpected argument: {arg}");
@@ -400,56 +557,30 @@ fn main() {
     }
 
     if verbose {
-        init_debug_log(true);
+        init_debug_log(true, stdout_log);
         debug_log!("[DEBUG] verbose logging enabled");
         debug_log!("[DEBUG] image path: {:?}", image_path);
     }
+
+    // Load config
+    let config = load_config();
+    *APP_CONFIG.lock().unwrap() = config.clone();
 
     if image_path.is_none() {
         let home = env::var_os("USERPROFILE")
             .or_else(|| env::var_os("HOME"))
             .map(PathBuf::from);
+        let pictures = config
+            .last_pictures_folder
+            .filter(|path| path.is_dir())
+            .or_else(|| home.map(|home| home.join("Pictures")));
 
-        if let Some(pictures) = home.map(|home| home.join("Pictures")) {
-            let extensions = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "tga"];
-            let mut images: Vec<PathBuf> = std::fs::read_dir(&pictures)
-                .into_iter()
-                .flatten()
-                .filter_map(Result::ok)
-                .map(|entry| entry.path())
-                .filter(|path| {
-                    path.is_file()
-                        && path
-                            .extension()
-                            .and_then(|ext| ext.to_str())
-                            .map(|ext| extensions.contains(&ext.to_ascii_lowercase().as_str()))
-                            .unwrap_or(false)
-                })
-                .collect();
-
-            images.sort_by(|a, b| {
-                a.file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .to_lowercase()
-                    .cmp(
-                        &b.file_name()
-                            .unwrap_or_default()
-                            .to_string_lossy()
-                            .to_lowercase(),
-                    )
-            });
-
-            if let Some(path) = images.first() {
-                image_path = Some(path.to_string_lossy().into_owned());
-            }
+        if let Some(pictures) = pictures {
+            image_path =
+                first_image_in_directory(&pictures).map(|path| path.to_string_lossy().into_owned());
 
             if verbose {
-                debug_log!(
-                    "[DEBUG] default Pictures: {}, images={}",
-                    pictures.display(),
-                    images.len()
-                );
+                debug_log!("[DEBUG] startup folder: {}", pictures.display());
             }
         }
     }
@@ -457,6 +588,9 @@ fn main() {
     let event_loop = EventLoop::new().expect("failed to create event loop");
     let mut app = App::new();
     app.verbose = verbose;
+    app.show_info = config.show_info;
+    app.zoom = config.default_zoom.clamp(0.05, 20.0);
+    app.target_zoom = app.zoom;
 
     if let Some(path) = image_path {
         app.build_gallery(&path);

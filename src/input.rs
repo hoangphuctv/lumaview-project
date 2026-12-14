@@ -36,7 +36,13 @@ impl App {
         };
 
         if self.verbose {
-            debug_log(format!("[DEBUG] key pressed: {code:?}"));
+            debug_log(format!(
+                "[DEBUG] key pressed: {code:?}, ctrl={}, super={}, shift={}, alt={}",
+                self.modifiers.state().control_key(),
+                self.modifiers.state().super_key(),
+                self.modifiers.state().shift_key(),
+                self.modifiers.state().alt_key(),
+            ));
         }
 
         if self.gallery_mode {
@@ -55,10 +61,8 @@ impl App {
                         self.select_gallery_index(0);
                     }
                 }
-                KeyCode::End => {
-                    if !self.images.is_empty() {
-                        self.select_gallery_index(self.images.len() - 1);
-                    }
+                KeyCode::End if !self.images.is_empty() => {
+                    self.select_gallery_index(self.images.len() - 1);
                 }
                 _ => {}
             }
@@ -71,6 +75,7 @@ impl App {
                 if self.fullscreen {
                     self.toggle_fullscreen();
                 } else {
+                    self.save_config();
                     event_loop.exit();
                 }
             }
@@ -88,6 +93,11 @@ impl App {
                 if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
             {
                 self.copy_image_to_clipboard();
+            }
+            KeyCode::KeyV
+                if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
+            {
+                self.paste_image_from_clipboard();
             }
             KeyCode::KeyR => {
                 self.rotate(90);
@@ -121,15 +131,13 @@ impl App {
                     }
                 }
             }
-            KeyCode::End => {
-                if !self.images.is_empty() {
-                    self.image_index = self.images.len() - 1;
-                    let path = self.images[self.image_index].clone();
-                    self.load_image(path.to_string_lossy().as_ref());
+            KeyCode::End if !self.images.is_empty() => {
+                self.image_index = self.images.len() - 1;
+                let path = self.images[self.image_index].clone();
+                self.load_image(path.to_string_lossy().as_ref());
 
-                    if let Some(window) = self.window {
-                        window.request_redraw();
-                    }
+                if let Some(window) = self.window {
+                    window.request_redraw();
                 }
             }
             _ => {}
