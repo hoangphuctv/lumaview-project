@@ -86,6 +86,7 @@ fn first_image_in_directory(directory: &PathBuf) -> Option<PathBuf> {
 }
 
 mod animation;
+mod crop;
 mod gallery;
 mod image_io;
 mod input;
@@ -189,6 +190,11 @@ struct App {
     status_notice: Option<String>,
     picker_active: bool,
     picker_color: Option<[u8; 3]>,
+    crop_active: bool,
+    crop_ratio: crop::CropRatio,
+    crop_rect: Option<(u32, u32, u32, u32)>,
+    crop_dragging: bool,
+    crop_drag_start: (f64, f64),
 }
 
 impl App {
@@ -251,6 +257,11 @@ impl App {
             status_notice: None,
             picker_active: false,
             picker_color: None,
+            crop_active: false,
+            crop_ratio: crop::CropRatio::Square,
+            crop_rect: None,
+            crop_dragging: false,
+            crop_drag_start: (0.0, 0.0),
         }
     }
 
@@ -521,6 +532,13 @@ impl ApplicationHandler for App {
                 self.cursor_x = x;
                 self.cursor_y = y;
 
+                if self.crop_dragging {
+                    self.update_crop_drag();
+                    if let Some(window) = self.window {
+                        window.request_redraw();
+                    }
+                }
+
                 if self.picker_active && !self.gallery_mode {
                     self.update_picker_sample();
                 }
@@ -539,6 +557,20 @@ impl ApplicationHandler for App {
 
                     if self.picker_active {
                         self.update_picker_sample();
+                        return;
+                    }
+
+                    if self.crop_active {
+                        match state {
+                            winit::event::ElementState::Pressed => {
+                                self.crop_dragging = true;
+                                self.crop_drag_start = (self.cursor_x, self.cursor_y);
+                            }
+                            winit::event::ElementState::Released => {
+                                self.crop_dragging = false;
+                                self.update_crop_drag();
+                            }
+                        }
                         return;
                     }
 

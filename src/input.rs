@@ -4,6 +4,7 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
 };
 
+use crate::crop::{CropRatio, centered_crop, crop_from_drag};
 use crate::{App, debug_log};
 
 #[allow(clippy::too_many_arguments)]
@@ -38,6 +39,55 @@ pub(crate) fn rendered_pixel_at_cursor(
 }
 
 impl App {
+    fn crop_dimensions(&self) -> Option<(u32, u32)> {
+        let image = self.image.as_ref()?;
+        if matches!(self.rotation.rem_euclid(360), 90 | 270) {
+            Some((image.height(), image.width()))
+        } else {
+            Some((image.width(), image.height()))
+        }
+    }
+
+    pub(crate) fn toggle_crop(&mut self) {
+        self.crop_active = !self.crop_active;
+        self.crop_dragging = false;
+        if self.crop_active {
+            self.picker_active = false;
+            self.crop_rect = self
+                .crop_dimensions()
+                .map(|(width, height)| centered_crop(width, height, self.crop_ratio));
+            self.status_notice = Some(format!(
+                "Crop {}: kéo chọn vùng, Enter lưu, Esc hủy",
+                self.crop_ratio.label()
+            ));
+        } else {
+            self.crop_rect = None;
+            self.status_notice = None;
+        }
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn set_crop_ratio(&mut self, ratio: CropRatio) {
+        if !self.crop_active {
+            return;
+        }
+        self.crop_ratio = ratio;
+        self.crop_rect = self
+            .crop_dimensions()
+            .map(|(width, height)| centered_crop(width, height, ratio));
+        self.status_notice = Some(format!(
+            "Crop {}: kéo chọn vùng, Enter lưu, Esc hủy",
+            ratio.label()
+        ));
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
     pub(crate) fn toggle_picker(&mut self) {
         self.picker_active = !self.picker_active;
         self.picker_color = None;
@@ -87,6 +137,45 @@ impl App {
             },
         ));
         self.update_window_title();
+    }
+
+    fn crop_image_point(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let window = self.window?;
+        let image = self.image.as_ref()?;
+        let scale = self.render_scale(self.zoom)?;
+        let (w, h) = if self.rotation.rem_euclid(360) == 90 || self.rotation.rem_euclid(360) == 270
+        {
+            (image.height(), image.width())
+        } else {
+            (image.width(), image.height())
+        };
+        let size = window.inner_size();
+        let ox = size.width as f64 / window.scale_factor() / 2.0 - w as f64 * scale / 2.0
+            + self.pan_x * scale;
+        let oy = size.height as f64 / window.scale_factor() / 2.0 - h as f64 * scale / 2.0
+            + self.pan_y * scale;
+        Some(((x - ox) / scale, (y - oy) / scale))
+    }
+
+    pub(crate) fn update_crop_drag(&mut self) {
+        if !self.crop_active || !self.crop_dragging {
+            return;
+        }
+        let Some(image) = self.image.as_ref() else {
+            return;
+        };
+        let (w, h) = if self.rotation.rem_euclid(360) == 90 || self.rotation.rem_euclid(360) == 270
+        {
+            (image.height(), image.width())
+        } else {
+            (image.width(), image.height())
+        };
+        if let (Some(start), Some(end)) = (
+            self.crop_image_point(self.crop_drag_start.0, self.crop_drag_start.1),
+            self.crop_image_point(self.cursor_x, self.cursor_y),
+        ) {
+            self.crop_rect = Some(crop_from_drag(start, end, w, h, self.crop_ratio));
+        }
     }
 
     pub(crate) fn copy_picker_color(&mut self) {
@@ -178,6 +267,10 @@ impl App {
         match code {
             KeyCode::Backquote => self.toggle_gallery(),
             KeyCode::Escape => {
+                if self.crop_active {
+                    self.toggle_crop();
+                    return;
+                }
                 if self.fullscreen {
                     self.toggle_fullscreen();
                 } else {
@@ -208,18 +301,33 @@ impl App {
             {
                 self.copy_image_to_clipboard();
             }
+            KeyCode::KeyC => self.toggle_crop(),
+            KeyCode::Digit1 => self.set_crop_ratio(CropRatio::Square),
+            KeyCode::Digit2 => self.set_crop_ratio(CropRatio::FourThree),
+            KeyCode::Digit3 => self.set_crop_ratio(CropRatio::SixteenNine),
+            KeyCode::KeyF => self.set_crop_ratio(CropRatio::Free),
+            KeyCode::Enter if self.crop_active => self.save_crop(),
             KeyCode::KeyV
                 if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
             {
                 self.paste_image_from_clipboard();
             }
             KeyCode::KeyR => {
+                if self.crop_active {
+                    return;
+                }
                 self.rotate(90);
             }
             KeyCode::KeyL => {
+                if self.crop_active {
+                    return;
+                }
                 self.rotate(-90);
             }
             KeyCode::KeyS => {
+                if self.crop_active {
+                    return;
+                }
                 self.save_image();
             }
             KeyCode::KeyE => {
@@ -233,12 +341,21 @@ impl App {
             }
             KeyCode::KeyP => self.toggle_picker(),
             KeyCode::ArrowRight | KeyCode::ArrowDown | KeyCode::PageDown => {
+                if self.crop_active {
+                    return;
+                }
                 self.next_image();
             }
             KeyCode::ArrowLeft | KeyCode::ArrowUp | KeyCode::PageUp => {
+                if self.crop_active {
+                    return;
+                }
                 self.prev_image();
             }
             KeyCode::Home => {
+                if self.crop_active {
+                    return;
+                }
                 if !self.images.is_empty() {
                     self.image_index = 0;
                     let path = self.images[0].clone();
@@ -250,6 +367,9 @@ impl App {
                 }
             }
             KeyCode::End if !self.images.is_empty() => {
+                if self.crop_active {
+                    return;
+                }
                 self.image_index = self.images.len() - 1;
                 let path = self.images[self.image_index].clone();
                 self.load_image(path.to_string_lossy().as_ref());

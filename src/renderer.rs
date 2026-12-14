@@ -70,6 +70,8 @@ impl App {
             &mut self.render_scaled_filter,
             show_info,
             info_lines,
+            self.crop_active,
+            self.crop_rect,
             self.verbose,
         );
 
@@ -334,6 +336,8 @@ fn render_image(
     render_scaled_filter: &mut Option<image::imageops::FilterType>,
     show_info: bool,
     info_lines: Vec<String>,
+    crop_active: bool,
+    crop_rect: Option<(u32, u32, u32, u32)>,
     verbose: bool,
 ) {
     let render_start = Instant::now();
@@ -526,6 +530,14 @@ fn render_image(
         );
     }
 
+    if crop_active && let Some((x, y, w, h)) = crop_rect {
+        let cx = offset_x + (x as f64 * scale).round() as i64;
+        let cy = offset_y + (y as f64 * scale).round() as i64;
+        let cw = (w as f64 * scale).round() as i64;
+        let ch = (h as f64 * scale).round() as i64;
+        draw_crop_overlay(&mut buffer, size.width, size.height, cx, cy, cw, ch);
+    }
+
     if show_info {
         draw_info_overlay(
             &mut buffer,
@@ -546,6 +558,31 @@ fn render_image(
             render_start.elapsed().as_millis(),
             present_time.as_millis()
         ));
+    }
+}
+
+fn draw_crop_overlay(buffer: &mut [u32], width: u32, height: u32, x: i64, y: i64, w: i64, h: i64) {
+    let right = x.saturating_add(w);
+    let bottom = y.saturating_add(h);
+    for py in y..=bottom {
+        if py < 0 || py >= height as i64 {
+            continue;
+        }
+        for px in [x, right] {
+            if px >= 0 && px < width as i64 {
+                buffer[(py as u32 * width + px as u32) as usize] = 0xFFFFFF;
+            }
+        }
+    }
+    for px in x..=right {
+        if px < 0 || px >= width as i64 {
+            continue;
+        }
+        for py in [y, bottom] {
+            if py >= 0 && py < height as i64 {
+                buffer[(py as u32 * width + px as u32) as usize] = 0xFFFFFF;
+            }
+        }
     }
 }
 

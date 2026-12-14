@@ -37,7 +37,7 @@ impl App {
         }
     }
 
-    fn render_scale(&self, zoom: f64) -> Option<f64> {
+    pub(crate) fn render_scale(&self, zoom: f64) -> Option<f64> {
         let window = self.window?;
         let image = self.image.as_ref()?;
 

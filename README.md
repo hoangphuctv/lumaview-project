@@ -26,6 +26,7 @@ Hỗ trợ:
 - `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
 - Quick Color Picker: nhấn `P`, đưa con trỏ lên ảnh để xem HEX/RGB; `Ctrl/Cmd+Shift+C` sao chép mã HEX
+- Instant Crop: nhấn `C`, kéo chọn vùng; `1` = 1:1, `2` = 4:3, `3` = 16:9, `F` = tự do; `Enter` lưu bản PNG mới, `Esc` hủy (không ghi đè ảnh gốc)
 - Fullscreen
 - Tự xoay ảnh đúng chiều theo thẻ EXIF Orientation (ảnh chụp từ điện thoại)
 - Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
@@ -48,6 +49,7 @@ Phím tắt:
 - Kéo chuột: pan ảnh khi zoom
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
 - `P`: bật/tắt Quick Color Picker
+- `C`: bật/tắt Instant Crop; `1` / `2` / `3` / `F`: tỷ lệ crop; `Enter`: lưu crop thành file mới; `Esc`: hủy crop
 - Khi picker bật, `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
 - `U`: tải và cài bản cập nhật khi có bản mới
 

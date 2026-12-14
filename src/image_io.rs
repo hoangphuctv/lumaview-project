@@ -43,6 +43,58 @@ pub(crate) fn apply_orientation(
 }
 
 impl App {
+    pub(crate) fn save_crop(&mut self) {
+        let Some(rect) = self.crop_rect else {
+            self.status_notice = Some("Crop: chọn vùng trước".to_string());
+            return;
+        };
+        let Some(source) = self.images.get(self.image_index).cloned() else {
+            return;
+        };
+        let Some(image) = self.image.as_ref() else {
+            return;
+        };
+        let image = match self.rotation.rem_euclid(360) {
+            90 => image.rotate90(),
+            180 => image.rotate180(),
+            270 => image.rotate270(),
+            _ => (**image).clone(),
+        };
+        let (x, y, w, h) = rect;
+        if x >= image.width() || y >= image.height() {
+            return;
+        }
+        let w = w.min(image.width() - x).max(1);
+        let h = h.min(image.height() - y).max(1);
+        let cropped = image.crop_imm(x, y, w, h);
+        let stem = source
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("image");
+        let parent = source.parent().unwrap_or_else(|| std::path::Path::new("."));
+        let mut output = parent.join(format!("{stem}_crop.png"));
+        let mut counter = 2;
+        while output.exists() {
+            output = parent.join(format!("{stem}_crop-{counter}.png"));
+            counter += 1;
+        }
+        match cropped.save(&output) {
+            Ok(()) => {
+                let name = output
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("crop.png");
+                self.status_notice = Some(format!("Crop saved: {name}"));
+                self.crop_active = false;
+                self.crop_rect = None;
+            }
+            Err(error) => self.status_notice = Some(format!("Crop save failed: {error}")),
+        }
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
     pub(crate) fn copy_image_to_clipboard(&self) {
         let Some(image) = self.image.as_ref() else {
             return;
@@ -517,6 +569,7 @@ mod tests {
     use super::{apply_orientation, read_orientation};
     use crate::App;
     use image::GenericImageView;
+    use std::sync::Arc;
 
     fn sample() -> image::DynamicImage {
         let img = image::RgbaImage::from_fn(2, 3, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
@@ -591,6 +644,38 @@ mod tests {
         app.save_clean_copy();
         assert!(dir.join("photo-clean-2.jpg").exists());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_crop_writes_unique_png_without_overwriting_source() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_crop_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("photo.jpg");
+        sample().save(&source).unwrap();
+        let mut app = App::new();
+        app.images = vec![source.clone()];
+        app.image_index = 0;
+        app.image = Some(Arc::new(sample()));
+        app.crop_rect = Some((0, 0, 1, 2));
+        app.save_crop();
+        assert!(source.exists());
+        assert_eq!(
+            image::open(dir.join("photo_crop.png"))
+                .unwrap()
+                .dimensions(),
+            (1, 2)
+        );
+        app.crop_rect = Some((0, 0, 2, 3));
+        app.save_crop();
+        assert!(dir.join("photo_crop-2.png").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
