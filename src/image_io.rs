@@ -83,10 +83,33 @@ impl App {
                 let name = output
                     .file_name()
                     .and_then(|n| n.to_str())
-                    .unwrap_or("crop.png");
-                self.status_notice = Some(format!("Crop saved: {name}"));
+                    .unwrap_or("crop.png")
+                    .to_string();
                 self.crop_active = false;
+                self.crop_drag = None;
                 self.crop_rect = None;
+
+                // Insert the crop into the current list, in the same
+                // case-insensitive filename order the gallery uses, then
+                // open it right away.
+                let sort_key = name.to_lowercase();
+                let index = self
+                    .images
+                    .iter()
+                    .position(|path| {
+                        path.file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .to_lowercase()
+                            > sort_key
+                    })
+                    .unwrap_or(self.images.len());
+                self.cache_decoded_image(output.clone(), Arc::new(cropped));
+                self.images.insert(index, output.clone());
+                self.image_index = index;
+                self.load_image(output.to_string_lossy().as_ref());
+                self.reset_view();
+                self.status_notice = Some(format!("Crop saved: {name}"));
             }
             Err(error) => self.status_notice = Some(format!("Crop save failed: {error}")),
         }
@@ -666,16 +689,24 @@ mod tests {
         app.image = Some(Arc::new(sample()));
         app.crop_rect = Some((0, 0, 1, 2));
         app.save_crop();
+
+        let cropped = dir.join("photo_crop.png");
         assert!(source.exists());
-        assert_eq!(
-            image::open(dir.join("photo_crop.png"))
-                .unwrap()
-                .dimensions(),
-            (1, 2)
-        );
+        assert_eq!(image::open(&cropped).unwrap().dimensions(), (1, 2));
+        // The crop joins the list and becomes the image on screen.
+        assert_eq!(app.images, vec![source.clone(), cropped.clone()]);
+        assert_eq!(app.image_index, 1);
+        assert_eq!(app.image.as_ref().unwrap().dimensions(), (1, 2));
+        assert!(!app.crop_active);
+
+        // Cropping the crop makes another unique file and opens it too.
         app.crop_rect = Some((0, 0, 2, 3));
         app.save_crop();
-        assert!(dir.join("photo_crop-2.png").exists());
+        let second = dir.join("photo_crop_crop.png");
+        assert!(second.exists());
+        assert_eq!(app.images.len(), 3);
+        assert_eq!(app.images[2], second);
+        assert_eq!(app.image_index, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

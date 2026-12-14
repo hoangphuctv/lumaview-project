@@ -3,6 +3,7 @@ use crate::{App, debug_log};
 
 impl App {
     pub(crate) fn reset_view(&mut self) {
+        self.zoom = 1.0;
         self.target_zoom = 1.0;
         self.fit_to_window = true;
         self.rotation = 0;
