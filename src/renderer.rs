@@ -1,3 +1,4 @@
+use font8x8::{BASIC_FONTS, UnicodeFonts};
 use image::RgbaImage;
 use softbuffer::Surface;
 use std::num::NonZeroU32;
@@ -520,16 +521,6 @@ fn render_image(
         }
     }
 
-    if show_info {
-        draw_info_overlay(
-            &mut buffer,
-            size.width,
-            size.height,
-            scale_factor,
-            &info_lines,
-        );
-    }
-
     if crop_active && let Some((x, y, w, h)) = crop_rect {
         let cx = offset_x + (x as f64 * scale).round() as i64;
         let cy = offset_y + (y as f64 * scale).round() as i64;
@@ -593,33 +584,117 @@ fn draw_info_overlay(
     scale_factor: f64,
     info_lines: &[String],
 ) {
-    let line_height = 14.0 * scale_factor;
-    let panel_width = 200.0 * scale_factor;
-    let panel_height = (line_height * info_lines.len() as f64) + 8.0;
-
-    // Draw semi-transparent background panel
-    let panel_x = 8;
-    let panel_y = 8;
-
-    for py in panel_y..(panel_y + panel_height as i64) {
-        for px in panel_x..(panel_x + panel_width as i64) {
-            if px >= 0 && px < (width as i64) && py >= 0 && py < (height as i64) {
-                let index = (py as u32 * width + px as u32) as usize;
-                buffer[index] = 0x303030;
-            }
-        }
+    if info_lines.is_empty() || width < 100 || height < 100 {
+        return;
     }
 
-    // Draw text-like rectangles for each line (placeholder since no font rendering)
-    for (i, _) in info_lines.iter().enumerate() {
-        let y = panel_y + 4 + (i as f64 * line_height) as i64;
-        for py in y..y + 10 {
-            for px in panel_x..(panel_x + panel_width as i64) {
-                if px >= 0 && px < (width as i64) && py >= 0 && py < (height as i64) {
-                    let index = (py as u32 * width + px as u32) as usize;
-                    buffer[index] = 0x505050;
+    let ui_scale = scale_factor.clamp(1.0, 2.0);
+    let padding = (24.0 * ui_scale).round() as u32;
+    let char_scale = ui_scale.round() as u32;
+    let line_height = 10 * char_scale + 8 * char_scale;
+    let max_chars = info_lines
+        .iter()
+        .map(|line| line.chars().count())
+        .max()
+        .unwrap_or(0);
+    let panel_width =
+        ((max_chars as u32 * 8 * char_scale) + padding * 2).min(width.saturating_sub(32));
+    let panel_height =
+        ((info_lines.len() as u32 * line_height) + padding * 2).min(height.saturating_sub(32));
+
+    let panel_x = ((width - panel_width) / 2) as i64;
+    let panel_y = ((height - panel_height) / 2) as i64;
+
+    draw_rect(
+        buffer,
+        width,
+        height,
+        panel_x,
+        panel_y,
+        panel_width,
+        panel_height,
+        0x181818,
+    );
+    draw_rect(
+        buffer,
+        width,
+        height,
+        panel_x,
+        panel_y,
+        panel_width,
+        (2 * char_scale).max(2),
+        0x4a90e2,
+    );
+
+    let text_x = panel_x + padding as i64;
+    let mut text_y = panel_y + padding as i64;
+
+    for line in info_lines {
+        draw_text(buffer, width, height, text_x, text_y, line, char_scale);
+        text_y += line_height as i64;
+        if text_y >= panel_y + panel_height as i64 {
+            break;
+        }
+    }
+}
+
+fn draw_text(buffer: &mut [u32], width: u32, height: u32, x: i64, y: i64, text: &str, scale: u32) {
+    let color = 0xe8e8e8;
+    let mut cursor_x = x;
+
+    for ch in text.chars() {
+        let Some(glyph) = BASIC_FONTS.get(ch) else {
+            cursor_x += 8 * scale as i64;
+            continue;
+        };
+
+        for (row, bits) in glyph.iter().enumerate() {
+            for col in 0..8 {
+                if bits & (1 << col) == 0 {
+                    continue;
                 }
+
+                draw_rect(
+                    buffer,
+                    width,
+                    height,
+                    cursor_x + col * scale as i64,
+                    y + row as i64 * scale as i64,
+                    scale,
+                    scale,
+                    color,
+                );
             }
         }
+
+        cursor_x += 8 * scale as i64;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::draw_info_overlay;
+
+    #[test]
+    fn info_overlay_draws_panel_and_text() {
+        let mut buffer = vec![0u32; 400 * 300];
+        draw_info_overlay(
+            &mut buffer,
+            400,
+            300,
+            1.0,
+            &["File: photo.jpg".to_string(), "Zoom: 100%".to_string()],
+        );
+
+        assert!(buffer.iter().any(|&pixel| pixel == 0xe8e8e8), "text pixels");
+        assert!(buffer.iter().any(|&pixel| pixel == 0x4a90e2), "accent bar");
+        assert!(buffer.iter().any(|&pixel| pixel == 0x181818), "panel");
+    }
+
+    #[test]
+    fn info_overlay_handles_empty_lines() {
+        let mut buffer = vec![0u32; 400 * 300];
+        draw_info_overlay(&mut buffer, 400, 300, 1.0, &[]);
+        assert!(buffer.iter().all(|&pixel| pixel == 0));
     }
 }

@@ -6,6 +6,7 @@ edition = "2024"
 [dependencies]
 arboard = "3"
 dirs = "5.0"
+font8x8 = "0.3"
 winit = "0.30"
 softbuffer = "0.4"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "gif", "webp", "tga"] }
