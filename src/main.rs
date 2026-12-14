@@ -620,3 +620,60 @@ fn main() {
 
     event_loop.run_app(&mut app).expect("event loop failed");
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn unique_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_test_{}_{}_{}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        dir
+    }
+
+    #[test]
+    fn first_image_filters_and_sorts_case_insensitively() {
+        let dir = unique_dir("listing");
+        std::fs::write(dir.join("b.PNG"), b"x").unwrap();
+        std::fs::write(dir.join("a.jpg"), b"x").unwrap();
+        std::fs::write(dir.join("notes.txt"), b"x").unwrap();
+        std::fs::write(dir.join("z.gif"), b"x").unwrap();
+
+        let first = first_image_in_directory(&dir).expect("image found");
+        assert_eq!(first.file_name().unwrap().to_str().unwrap(), "a.jpg");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_image_returns_none_for_directory_without_images() {
+        let dir = unique_dir("empty");
+        std::fs::write(dir.join("readme.md"), b"x").unwrap();
+        assert!(first_image_in_directory(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn corrupt_image_sets_error_instead_of_panicking() {
+        let dir = unique_dir("corrupt");
+        let path = dir.join("broken.png");
+        std::fs::write(&path, b"not a png at all").unwrap();
+
+        let mut app = App::new();
+        app.load_image(path.to_str().unwrap());
+
+        assert!(app.image.is_none());
+        assert!(app.load_error.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

@@ -10,6 +10,35 @@ use std::{
 
 use crate::{App, debug_log};
 
+/// Reads the EXIF orientation tag, defaulting to 1 (upright) when absent.
+fn read_orientation(path: &Path) -> u32 {
+    let Ok(file) = File::open(path) else {
+        return 1;
+    };
+    let mut reader = BufReader::new(file);
+    let Ok(exif) = exif::Reader::new().read_from_container(&mut reader) else {
+        return 1;
+    };
+
+    exif.get_field(exif::Tag::Orientation, exif::In::PRIMARY)
+        .and_then(|field| field.value.get_uint(0))
+        .unwrap_or(1)
+}
+
+/// Applies the EXIF orientation so the stored pixels display upright.
+fn apply_orientation(image: image::DynamicImage, orientation: u32) -> image::DynamicImage {
+    match orientation {
+        2 => image.fliph(),
+        3 => image.rotate180(),
+        4 => image.flipv(),
+        5 => image.rotate90().fliph(),
+        6 => image.rotate90(),
+        7 => image.rotate270().fliph(),
+        8 => image.rotate270(),
+        _ => image,
+    }
+}
+
 impl App {
     pub(crate) fn copy_image_to_clipboard(&self) {
         let Some(image) = self.image.as_ref() else {
@@ -309,6 +338,7 @@ end try"#,
                     return;
                 }
             };
+            let image = apply_orientation(image, read_orientation(&image_path));
             let image = Arc::new(image);
             self.cache_decoded_image(image_path.clone(), Arc::clone(&image));
             image
@@ -356,6 +386,7 @@ end try"#,
         for (path, result) in results {
             self.preload_pending.remove(&path);
             if let Ok(image) = result {
+                let image = apply_orientation(image, read_orientation(&path));
                 self.cache_decoded_image(path.clone(), Arc::new(image));
                 if self.verbose {
                     debug_log(format!("[DEBUG] preloaded image: {}", path.display()));
@@ -432,5 +463,54 @@ end try"#,
         if self.verbose {
             debug_log(format!("[DEBUG] saved image: {}", output.display()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{apply_orientation, read_orientation};
+    use image::GenericImageView;
+
+    fn sample() -> image::DynamicImage {
+        let img = image::RgbaImage::from_fn(2, 3, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        image::DynamicImage::ImageRgba8(img)
+    }
+
+    #[test]
+    fn orientation_dims_preserved_or_swapped() {
+        assert_eq!(apply_orientation(sample(), 1).dimensions(), (2, 3));
+        assert_eq!(apply_orientation(sample(), 2).dimensions(), (2, 3));
+        assert_eq!(apply_orientation(sample(), 3).dimensions(), (2, 3));
+        assert_eq!(apply_orientation(sample(), 4).dimensions(), (2, 3));
+        assert_eq!(apply_orientation(sample(), 5).dimensions(), (3, 2));
+        assert_eq!(apply_orientation(sample(), 6).dimensions(), (3, 2));
+        assert_eq!(apply_orientation(sample(), 7).dimensions(), (3, 2));
+        assert_eq!(apply_orientation(sample(), 8).dimensions(), (3, 2));
+    }
+
+    #[test]
+    fn orientation_six_rotates_clockwise() {
+        let out = apply_orientation(sample(), 6).to_rgba8();
+        // rotate90 clockwise: top-left comes from the bottom-left of the source.
+        assert_eq!(out.get_pixel(0, 0).0, [0, 2, 0, 255]);
+    }
+
+    #[test]
+    fn orientation_zero_is_identity() {
+        let out = apply_orientation(sample(), 0).to_rgba8();
+        assert_eq!(out.dimensions(), (2, 3));
+        assert_eq!(out.get_pixel(0, 0).0, [0, 0, 0, 255]);
+        assert_eq!(out.get_pixel(1, 2).0, [1, 2, 0, 255]);
+    }
+
+    #[test]
+    fn reads_exif_orientation_and_swaps_dimensions() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/exif_orientation_6.jpg");
+        assert_eq!(read_orientation(&path), 6);
+
+        let image = image::open(&path).expect("decode fixture");
+        let oriented = apply_orientation(image, read_orientation(&path));
+        assert_eq!(oriented.dimensions(), (4, 8));
     }
 }
