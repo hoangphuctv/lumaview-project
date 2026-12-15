@@ -93,6 +93,7 @@ mod input;
 mod metadata;
 mod renderer;
 mod scale;
+mod triage;
 mod updater;
 mod view;
 
@@ -196,6 +197,7 @@ struct App {
     crop_ratio: crop::CropRatio,
     crop_rect: Option<(u32, u32, u32, u32)>,
     crop_drag: Option<crop::CropDrag>,
+    triage_undo: Vec<triage::TrashedEntry>,
 }
 
 impl App {
@@ -263,6 +265,7 @@ impl App {
             crop_ratio: crop::CropRatio::Square,
             crop_rect: None,
             crop_drag: None,
+            triage_undo: Vec::new(),
         }
     }
 

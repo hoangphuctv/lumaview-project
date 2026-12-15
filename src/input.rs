@@ -350,11 +350,19 @@ impl App {
             return;
         }
 
+        if code == KeyCode::KeyZ
+            && (self.modifiers.state().control_key() || self.modifiers.state().super_key())
+        {
+            self.undo_triage();
+            return;
+        }
+
         if self.gallery_mode {
             match code {
                 KeyCode::Backquote => self.toggle_gallery(),
                 KeyCode::Escape => self.toggle_gallery(),
                 KeyCode::Enter => self.open_gallery_index(self.image_index),
+                KeyCode::Delete | KeyCode::Backspace => self.delete_current_image(),
                 KeyCode::ArrowRight | KeyCode::ArrowDown | KeyCode::PageDown => {
                     self.next_image();
                 }
@@ -451,6 +459,12 @@ impl App {
                 }
             }
             KeyCode::KeyP => self.toggle_picker(),
+            KeyCode::Delete | KeyCode::Backspace => {
+                if self.crop_active {
+                    return;
+                }
+                self.delete_current_image();
+            }
             KeyCode::ArrowRight | KeyCode::ArrowDown | KeyCode::PageDown => {
                 if self.crop_active {
                     return;

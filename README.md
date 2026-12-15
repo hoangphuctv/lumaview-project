@@ -23,6 +23,8 @@ Hỗ trợ:
 - `R` / `L`: xoay ảnh 90° theo chiều kim đồng hồ / ngược chiều kim đồng hồ
 - `S`: lưu bản xoay thành ảnh PNG mới trong cùng thư mục
 - `E`: xuất bản sao đã xoá metadata (GPS, thiết bị, thời gian chụp) mà không re-encode, giữ nguyên chất lượng ảnh
+- `Delete` / `Backspace`: xoá ảnh hiện tại an toàn (chuyển vào thư mục `.lumaview-trash` cùng thư mục, không re-encode)
+- `Ctrl/Cmd+Z`: hoàn tác thao tác xoá gần nhất, khôi phục file và vị trí cũ
 - Kéo chuột để di chuyển ảnh khi đã zoom
 - `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
@@ -50,6 +52,7 @@ Phím tắt:
 - Kéo chuột: pan ảnh khi zoom
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
 - `P`: bật/tắt Quick Color Picker
+- `Delete` / `Backspace`: xoá ảnh hiện tại vào `.lumaview-trash`; `Ctrl/Cmd+Z`: hoàn tác
 - `C`: bật/tắt Instant Crop; kéo cạnh/góc để resize khung, kéo bên trong để di chuyển; `1` / `2` / `3` / `F`: chọn tỷ lệ crop (nhấn khi chưa crop cũng tự bật crop); `Enter`: lưu crop thành file mới; `Esc`: hủy crop
 - Khi picker bật, `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
 - `U`: tải và cài bản cập nhật khi có bản mới

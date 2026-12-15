@@ -203,7 +203,7 @@ impl App {
         }
     }
 
-    fn scroll_gallery_to_index(&mut self, index: usize) {
+    pub(crate) fn scroll_gallery_to_index(&mut self, index: usize) {
         let Some(window) = self.window else {
             return;
         };

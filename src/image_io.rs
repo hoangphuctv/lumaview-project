@@ -454,6 +454,10 @@ end try"#,
         let results: Vec<_> = self.preload_rx.try_iter().collect();
         for (path, result) in results {
             self.preload_pending.remove(&path);
+            // Skip stale jobs for images deleted since they were queued.
+            if !self.images.contains(&path) {
+                continue;
+            }
             if let Ok(image) = result {
                 let image = apply_orientation(image, read_orientation(&path));
                 self.cache_decoded_image(path.clone(), Arc::new(image));
