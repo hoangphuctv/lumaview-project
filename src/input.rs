@@ -43,6 +43,90 @@ pub(crate) fn rendered_pixel_at_cursor(
 }
 
 impl App {
+    pub(crate) fn toolbar_action_at(
+        &self,
+        logical_x: f64,
+        logical_y: f64,
+    ) -> Option<crate::toolbar::ToolbarAction> {
+        if self.gallery_mode {
+            return None;
+        }
+        let window = self.window?;
+        let size = window.inner_size();
+        let scale_factor = window.scale_factor();
+        let layout = crate::toolbar::layout(size.width, size.height, scale_factor)?;
+        layout.hit_test(logical_x * scale_factor, logical_y * scale_factor)
+    }
+
+    pub(crate) fn update_toolbar_hover(&mut self) {
+        let hovered = self.toolbar_action_at(self.cursor_x, self.cursor_y);
+        if hovered == self.toolbar_hover {
+            return;
+        }
+        self.toolbar_hover = hovered;
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn trigger_toolbar_action(&mut self, action: crate::toolbar::ToolbarAction) {
+        use crate::toolbar::ToolbarAction;
+
+        match action {
+            ToolbarAction::Prev => self.prev_image(),
+            ToolbarAction::Next => self.next_image(),
+            ToolbarAction::ZoomOut | ToolbarAction::ZoomIn => {
+                let factor = if action == ToolbarAction::ZoomIn {
+                    1.25
+                } else {
+                    0.8
+                };
+                // Anchor with the button click at the window center instead of
+                // the toolbar position at the bottom edge.
+                if let Some(window) = self.window {
+                    let scale_factor = window.scale_factor();
+                    let size = window.inner_size();
+                    let center_x = size.width as f64 / scale_factor / 2.0;
+                    let center_y = size.height as f64 / scale_factor / 2.0;
+                    let (saved_x, saved_y) = (self.cursor_x, self.cursor_y);
+                    self.cursor_x = center_x;
+                    self.cursor_y = center_y;
+                    self.zoom_by(factor);
+                    self.cursor_x = saved_x;
+                    self.cursor_y = saved_y;
+                } else {
+                    self.zoom_by(factor);
+                }
+            }
+            ToolbarAction::Fit => self.reset_view(),
+            ToolbarAction::RotateLeft => {
+                if !self.crop_active {
+                    self.rotate(-90);
+                }
+            }
+            ToolbarAction::RotateRight => {
+                if !self.crop_active {
+                    self.rotate(90);
+                }
+            }
+            ToolbarAction::Crop => self.toggle_crop(),
+            ToolbarAction::Picker => self.toggle_picker(),
+            ToolbarAction::Info => {
+                self.show_info = !self.show_info;
+                self.update_window_title();
+                if let Some(window) = self.window {
+                    window.request_redraw();
+                }
+            }
+            ToolbarAction::Gallery => self.toggle_gallery(),
+            ToolbarAction::Delete => {
+                if !self.crop_active {
+                    self.delete_current_image();
+                }
+            }
+        }
+    }
+
     fn crop_dimensions(&self) -> Option<(u32, u32)> {
         let image = self.image.as_ref()?;
         if matches!(self.rotation.rem_euclid(360), 90 | 270) {

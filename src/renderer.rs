@@ -7,6 +7,7 @@ use std::time::Instant;
 use winit::window::Window;
 
 use crate::scale::fit_scale;
+use crate::toolbar::{self, ToolbarState};
 use crate::{App, debug_log};
 
 static INFO_FONT: Lazy<Option<FontRef<'static>>> = Lazy::new(|| {
@@ -34,6 +35,12 @@ impl App {
             self.build_info_lines()
         } else {
             Vec::new()
+        };
+        let toolbar_state = ToolbarState {
+            hovered: self.toolbar_hover,
+            crop_active: self.crop_active,
+            picker_active: self.picker_active,
+            info_active: self.show_info,
         };
         let Some(surface) = self.surface.as_mut() else {
             return;
@@ -80,6 +87,7 @@ impl App {
             info_lines,
             self.crop_active,
             self.crop_rect,
+            toolbar_state,
             self.verbose,
         );
 
@@ -347,6 +355,7 @@ fn render_image(
     info_lines: Vec<String>,
     crop_active: bool,
     crop_rect: Option<(u32, u32, u32, u32)>,
+    toolbar_state: ToolbarState,
     verbose: bool,
 ) {
     let render_start = Instant::now();
@@ -557,6 +566,14 @@ fn render_image(
         );
     }
 
+    draw_toolbar(
+        &mut buffer,
+        size.width,
+        size.height,
+        scale_factor,
+        toolbar_state,
+    );
+
     let present_start = Instant::now();
     buffer.present().expect("failed to present framebuffer");
     let present_time = present_start.elapsed();
@@ -725,6 +742,75 @@ fn draw_info_overlay(
     }
 }
 
+fn draw_toolbar(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    state: ToolbarState,
+) {
+    let Some(layout) = toolbar::layout(width, height, scale_factor) else {
+        return;
+    };
+    let Some(font) = INFO_FONT.as_ref() else {
+        return;
+    };
+
+    let ui_scale = scale_factor.clamp(1.0, 2.0);
+    let scale = PxScale::from((12.0 * ui_scale) as f32);
+    let scaled = font.as_scaled(scale);
+    let (panel_x, panel_y, panel_width, panel_height) = layout.panel;
+
+    draw_rect(
+        buffer,
+        width,
+        height,
+        panel_x,
+        panel_y,
+        panel_width,
+        panel_height,
+        0x181818,
+    );
+
+    for button in layout.buttons {
+        let (x, y, button_width, button_height) = button.rect;
+        let active = state.is_active(button.action);
+        let hovered = state.hovered == Some(button.action);
+        let background = if active {
+            0x4a90e2
+        } else if hovered {
+            0x3c3c3c
+        } else {
+            0x242424
+        };
+
+        draw_rect(
+            buffer,
+            width,
+            height,
+            x,
+            y,
+            button_width,
+            button_height,
+            background,
+        );
+
+        let label_width = text_width(&scaled, button.label);
+        let text_x = x as f32 + (button_width as f32 - label_width) / 2.0;
+        let baseline = y as f32 + (button_height as f32 - scaled.height()) / 2.0 + scaled.ascent();
+        draw_text(
+            buffer,
+            width,
+            height,
+            text_x.round() as i64,
+            baseline.round() as i64,
+            button.label,
+            font,
+            scale,
+        );
+    }
+}
+
 fn text_width<F: Font>(scaled: &impl ScaleFont<F>, text: &str) -> f32 {
     text.chars()
         .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
@@ -840,6 +926,37 @@ mod tests {
         assert_eq!(at(70, 40), 0xf0f0f0, "border");
         assert_eq!(at(50, 40), 0x4a90e2, "corner handle");
         assert_eq!(at(150, 120), 0x4a90e2, "opposite corner handle");
+    }
+
+    #[test]
+    fn toolbar_draws_panel_buttons_and_hover_state() {
+        use super::draw_toolbar;
+        use crate::toolbar::{ToolbarAction, ToolbarState};
+
+        let (width, height) = (800u32, 600u32);
+        let mut buffer = vec![0x202020u32; (width * height) as usize];
+        draw_toolbar(
+            &mut buffer,
+            width,
+            height,
+            1.0,
+            ToolbarState {
+                hovered: Some(ToolbarAction::Delete),
+                crop_active: true,
+                picker_active: false,
+                info_active: false,
+            },
+        );
+
+        assert!(buffer.contains(&0x181818), "toolbar panel");
+        assert!(buffer.contains(&0x4a90e2), "active crop button");
+        assert!(buffer.contains(&0x3c3c3c), "hovered button");
+        assert!(
+            buffer.iter().any(|&pixel| pixel >> 16 & 0xff > 0x80
+                && pixel >> 8 & 0xff > 0x80
+                && pixel & 0xff > 0x80),
+            "button labels"
+        );
     }
 
     #[test]

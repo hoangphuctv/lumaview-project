@@ -25,6 +25,7 @@ Hỗ trợ:
 - `E`: xuất bản sao đã xoá metadata (GPS, thiết bị, thời gian chụp) mà không re-encode, giữ nguyên chất lượng ảnh
 - `Delete` / `Backspace`: xoá ảnh hiện tại an toàn (chuyển vào thư mục `.lumaview-trash` cùng thư mục, không re-encode)
 - `Ctrl/Cmd+Z`: hoàn tác thao tác xoá gần nhất, khôi phục file và vị trí cũ
+- Thanh công cụ nổi ở dưới màn hình: bấm chuột để chuyển ảnh trước/sau, zoom, fit, xoay, crop, color picker, thông tin, gallery, xoá an toàn; nút đang bật được tô xanh
 - Kéo chuột để di chuyển ảnh khi đã zoom
 - `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới

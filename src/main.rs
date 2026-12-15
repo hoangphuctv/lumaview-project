@@ -93,6 +93,7 @@ mod input;
 mod metadata;
 mod renderer;
 mod scale;
+mod toolbar;
 mod triage;
 mod updater;
 mod view;
@@ -198,6 +199,7 @@ struct App {
     crop_rect: Option<(u32, u32, u32, u32)>,
     crop_drag: Option<crop::CropDrag>,
     triage_undo: Vec<triage::TrashedEntry>,
+    toolbar_hover: Option<toolbar::ToolbarAction>,
 }
 
 impl App {
@@ -266,6 +268,7 @@ impl App {
             crop_rect: None,
             crop_drag: None,
             triage_undo: Vec::new(),
+            toolbar_hover: None,
         }
     }
 
@@ -549,6 +552,8 @@ impl ApplicationHandler for App {
                 if self.picker_active && !self.gallery_mode {
                     self.update_picker_sample();
                 }
+
+                self.update_toolbar_hover();
             }
 
             WindowEvent::MouseInput { state, button, .. } => {
@@ -559,6 +564,13 @@ impl ApplicationHandler for App {
                         {
                             self.open_gallery_index(index);
                         }
+                        return;
+                    }
+
+                    if state == winit::event::ElementState::Pressed
+                        && let Some(action) = self.toolbar_action_at(self.cursor_x, self.cursor_y)
+                    {
+                        self.trigger_toolbar_action(action);
                         return;
                     }
 
