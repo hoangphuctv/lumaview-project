@@ -144,13 +144,13 @@ impl App {
             self.crop_rect = self
                 .crop_dimensions()
                 .map(|(width, height)| centered_crop(width, height, self.crop_ratio));
-            self.status_notice = Some(format!(
+            self.show_toast(format!(
                 "Crop {}: kéo chọn hoặc kéo cạnh/góc, 1/2/3/F đổi tỷ lệ, Enter lưu, Esc hủy",
                 self.crop_ratio.label()
             ));
         } else {
             self.crop_rect = None;
-            self.status_notice = None;
+            self.clear_toast();
         }
         self.update_window_title();
         if let Some(window) = self.window {
@@ -185,7 +185,7 @@ impl App {
         self.crop_rect = self
             .crop_dimensions()
             .map(|(width, height)| centered_crop(width, height, ratio));
-        self.status_notice = Some(format!(
+        self.show_toast(format!(
             "Crop {}: kéo chọn hoặc kéo cạnh/góc, 1/2/3/F đổi tỷ lệ, Enter lưu, Esc hủy",
             ratio.label()
         ));
@@ -201,10 +201,10 @@ impl App {
         if self.picker_active {
             self.update_picker_sample();
             if self.picker_color.is_none() {
-                self.status_notice = Some("Picker: move cursor over image".to_string());
+                self.show_toast("Picker: move cursor over image".to_string());
             }
         } else {
-            self.status_notice = None;
+            self.clear_toast();
         }
         self.update_window_title();
         if let Some(window) = self.window {
@@ -234,7 +234,7 @@ impl App {
             return;
         }
         self.picker_color = color;
-        self.status_notice = Some(color.map_or_else(
+        self.show_toast(color.map_or_else(
             || "Picker: move cursor over image".to_string(),
             |color| {
                 format!(
@@ -340,7 +340,7 @@ impl App {
         self.crop_drag = None;
 
         if let Some((_, _, width, height)) = self.crop_rect {
-            self.status_notice = Some(format!(
+            self.show_toast(format!(
                 "Crop {}: {} x {} - Enter lưu, Esc hủy",
                 self.crop_ratio.label(),
                 width,
@@ -374,15 +374,15 @@ impl App {
 
     pub(crate) fn copy_picker_color(&mut self) {
         let Some(color) = self.picker_color else {
-            self.status_notice = Some("Picker: move cursor over image first".to_string());
+            self.show_toast("Picker: move cursor over image first".to_string());
             self.update_window_title();
             return;
         };
         let text = format!("#{:02X}{:02X}{:02X}", color[0], color[1], color[2]);
         match arboard::Clipboard::new().and_then(|mut clipboard| clipboard.set_text(text.clone())) {
-            Ok(()) => self.status_notice = Some(format!("Copied {text}")),
+            Ok(()) => self.show_toast(format!("Copied {text}")),
             Err(error) => {
-                self.status_notice = Some("Picker: clipboard unavailable".to_string());
+                self.show_toast("Picker: clipboard unavailable".to_string());
                 if self.verbose {
                     debug_log(format!("[DEBUG] color clipboard copy failed: {error}"));
                 }

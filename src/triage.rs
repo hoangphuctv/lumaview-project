@@ -83,7 +83,7 @@ impl App {
 
     pub(crate) fn delete_current_image(&mut self) {
         let Some(path) = self.images.get(self.image_index).cloned() else {
-            self.status_notice = Some("Delete: no image".to_string());
+            self.show_toast("Delete: no image".to_string());
             self.update_window_title();
             return;
         };
@@ -93,7 +93,7 @@ impl App {
         let trash_path = match move_to_trash(&path) {
             Ok(trash_path) => trash_path,
             Err(error) => {
-                self.status_notice = Some(format!("Delete failed: {error}"));
+                self.show_toast(format!("Delete failed: {error}"));
                 self.update_window_title();
                 if self.verbose {
                     debug_log(format!(
@@ -138,17 +138,17 @@ impl App {
             self.gif_delays.clear();
             self.gif_frame_index = 0;
             self.gif_next_frame = None;
-            self.status_notice = Some(format!("Deleted {name} - Ctrl/Cmd+Z to undo"));
+            self.show_toast(format!("Deleted {name} - Ctrl/Cmd+Z to undo"));
         } else {
             self.image_index = index.min(self.images.len() - 1);
             if self.gallery_mode {
                 self.gallery_scroll = 0.0;
                 self.scroll_gallery_to_index(self.image_index);
-                self.status_notice = Some(format!("Deleted {name} - Ctrl/Cmd+Z to undo"));
+                self.show_toast(format!("Deleted {name} - Ctrl/Cmd+Z to undo"));
             } else {
                 let next_path = self.images[self.image_index].clone();
                 self.load_image(next_path.to_string_lossy().as_ref());
-                self.status_notice = Some(format!("Deleted {name} - Ctrl/Cmd+Z to undo"));
+                self.show_toast(format!("Deleted {name} - Ctrl/Cmd+Z to undo"));
             }
         }
 
@@ -168,14 +168,14 @@ impl App {
 
     pub(crate) fn undo_triage(&mut self) {
         let Some(entry) = self.triage_undo.pop() else {
-            self.status_notice = Some("Undo: nothing to undo".to_string());
+            self.show_toast("Undo: nothing to undo".to_string());
             self.update_window_title();
             return;
         };
         let started = Instant::now();
 
         if let Err(error) = restore_from_trash(&entry) {
-            self.status_notice = Some(format!("Undo failed: {error}"));
+            self.show_toast(format!("Undo failed: {error}"));
             self.triage_undo.push(entry);
             self.update_window_title();
             if self.verbose {
@@ -197,10 +197,10 @@ impl App {
 
         if self.gallery_mode {
             self.scroll_gallery_to_index(index);
-            self.status_notice = Some(format!("Undo: restored {name}"));
+            self.show_toast(format!("Undo: restored {name}"));
         } else {
             self.load_image(restored.to_string_lossy().as_ref());
-            self.status_notice = Some(format!("Undo: restored {name}"));
+            self.show_toast(format!("Undo: restored {name}"));
         }
 
         if self.verbose {

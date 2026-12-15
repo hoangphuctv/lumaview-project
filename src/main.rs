@@ -93,6 +93,7 @@ mod input;
 mod metadata;
 mod renderer;
 mod scale;
+mod toast;
 mod toolbar;
 mod triage;
 mod updater;
@@ -192,6 +193,7 @@ struct App {
     update_info: Option<updater::UpdateInfo>,
     update_notice: Option<String>,
     status_notice: Option<String>,
+    toast_deadline: Option<Instant>,
     picker_active: bool,
     picker_color: Option<[u8; 3]>,
     crop_active: bool,
@@ -261,6 +263,7 @@ impl App {
             update_info: None,
             update_notice: None,
             status_notice: None,
+            toast_deadline: None,
             picker_active: false,
             picker_color: None,
             crop_active: false,
@@ -286,10 +289,7 @@ impl App {
         };
 
         let mut title = base.to_string();
-        for notice in [&self.update_notice, &self.status_notice]
-            .into_iter()
-            .flatten()
-        {
+        if let Some(notice) = &self.update_notice {
             title.push_str(" - ");
             title.push_str(notice);
         }
@@ -379,6 +379,21 @@ impl ApplicationHandler for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.poll_preloads();
         self.poll_update();
+
+        // Auto-dismiss the toast and schedule one redraw when it expires.
+        let now = Instant::now();
+        let mut toast_deadline = None;
+        if let Some(deadline) = self.toast_deadline {
+            if now >= deadline {
+                self.clear_toast();
+                if let Some(window) = self.window {
+                    window.request_redraw();
+                }
+            } else {
+                toast_deadline = Some(deadline);
+            }
+        }
+
         const ZOOM_EPSILON: f64 = 0.001;
         const ZOOM_SMOOTHING: f64 = 0.28;
 
@@ -390,9 +405,11 @@ impl ApplicationHandler for App {
                 window.request_redraw();
             }
 
-            event_loop.set_control_flow(ControlFlow::WaitUntil(
-                Instant::now() + Duration::from_millis(16),
-            ));
+            let mut wake = now + Duration::from_millis(16);
+            if let Some(deadline) = toast_deadline {
+                wake = wake.min(deadline);
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
             return;
         }
 
@@ -400,22 +417,21 @@ impl ApplicationHandler for App {
         self.update_zoom_anchor();
         self.zoom_anchor = None;
 
-        if self.gif_frames.len() <= 1 {
-            return;
+        let mut wake = toast_deadline;
+        if self.gif_frames.len() > 1
+            && let Some(next_frame) = self.gif_next_frame
+        {
+            if now >= next_frame {
+                if let Some(window) = self.window {
+                    window.request_redraw();
+                }
+            } else {
+                wake = Some(wake.map_or(next_frame, |deadline| deadline.min(next_frame)));
+            }
         }
 
-        let Some(next_frame) = self.gif_next_frame else {
-            return;
-        };
-
-        let now = Instant::now();
-        if now >= next_frame {
-            if let Some(window) = self.window {
-                window.request_redraw();
-            }
-            event_loop.set_control_flow(ControlFlow::Wait);
-        } else {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(next_frame));
+        if let Some(deadline) = wake {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
         }
     }
 

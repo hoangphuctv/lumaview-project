@@ -42,6 +42,7 @@ impl App {
             picker_active: self.picker_active,
             info_active: self.show_info,
         };
+        let toast_text = self.active_toast().map(str::to_owned);
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
@@ -88,6 +89,7 @@ impl App {
             self.crop_active,
             self.crop_rect,
             toolbar_state,
+            toast_text.as_deref(),
             self.verbose,
         );
 
@@ -183,6 +185,7 @@ impl App {
         let thumbnail_height = (cell_height as f64 * 0.72) as u32;
         let needs_redraw =
             self.ensure_gallery_thumbnails(first, last, thumbnail_width, thumbnail_height.max(1));
+        let toast_text = self.active_toast().map(str::to_owned);
 
         let Some(surface) = self.surface.as_mut() else {
             return;
@@ -258,6 +261,15 @@ impl App {
                 );
             }
         }
+
+        draw_toast(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale,
+            toast_text.as_deref(),
+            false,
+        );
 
         buffer.present().expect("failed to present framebuffer");
 
@@ -356,6 +368,7 @@ fn render_image(
     crop_active: bool,
     crop_rect: Option<(u32, u32, u32, u32)>,
     toolbar_state: ToolbarState,
+    toast_text: Option<&str>,
     verbose: bool,
 ) {
     let render_start = Instant::now();
@@ -572,6 +585,14 @@ fn render_image(
         size.height,
         scale_factor,
         toolbar_state,
+    );
+    draw_toast(
+        &mut buffer,
+        size.width,
+        size.height,
+        scale_factor,
+        toast_text,
+        true,
     );
 
     let present_start = Instant::now();
@@ -811,6 +832,85 @@ fn draw_toolbar(
     }
 }
 
+/// Draws a transient bottom-center toast, positioned above the toolbar when
+/// one is visible. Returns the drawn panel rectangle.
+fn draw_toast(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    text: Option<&str>,
+    above_toolbar: bool,
+) -> Option<(i64, i64, u32, u32)> {
+    let text = text?;
+    if text.is_empty() || width == 0 || height == 0 {
+        return None;
+    }
+    let font = INFO_FONT.as_ref()?;
+
+    let ui_scale = scale_factor.clamp(1.0, 2.0);
+    let scale = PxScale::from((13.0 * ui_scale) as f32);
+    let scaled = font.as_scaled(scale);
+    let padding_x = (16.0 * ui_scale).round() as u32;
+    let padding_y = (9.0 * ui_scale).round() as u32;
+    let accent_width = (3.0 * ui_scale).round().max(2.0) as u32;
+    let margin = (16.0 * ui_scale).round() as i64;
+    let gap = (8.0 * ui_scale).round() as i64;
+    let max_text_width = width as i64
+        - margin * 2
+        - (padding_x * 2 + accent_width) as i64
+        - (4.0 * ui_scale).round() as i64;
+
+    let line = fit_text(&scaled, text, max_text_width.max(16) as f32);
+    let text_px_width = text_width(&scaled, &line).ceil() as u32;
+    let panel_width = (text_px_width + padding_x * 2 + accent_width).min(width);
+    let panel_height = (scaled.height().ceil() as u32 + padding_y * 2).min(height);
+    let panel_x = (width as i64 - panel_width as i64) / 2;
+    let mut panel_y = height as i64 - margin - panel_height as i64;
+
+    if above_toolbar && let Some(toolbar_layout) = toolbar::layout(width, height, scale_factor) {
+        let (_, toolbar_y, _, _) = toolbar_layout.panel;
+        panel_y = panel_y.min(toolbar_y - gap - panel_height as i64);
+    }
+    let panel_y = panel_y.max(0);
+
+    draw_rect(
+        buffer,
+        width,
+        height,
+        panel_x,
+        panel_y,
+        panel_width,
+        panel_height,
+        0x181818,
+    );
+    draw_rect(
+        buffer,
+        width,
+        height,
+        panel_x,
+        panel_y,
+        accent_width,
+        panel_height,
+        0x4a90e2,
+    );
+
+    let text_x = panel_x + accent_width as i64 + padding_x as i64;
+    let baseline = panel_y as f32 + (panel_height as f32 - scaled.height()) / 2.0 + scaled.ascent();
+    draw_text(
+        buffer,
+        width,
+        height,
+        text_x,
+        baseline.round() as i64,
+        &line,
+        font,
+        scale,
+    );
+
+    Some((panel_x, panel_y, panel_width, panel_height))
+}
+
 fn text_width<F: Font>(scaled: &impl ScaleFont<F>, text: &str) -> f32 {
     text.chars()
         .map(|ch| scaled.h_advance(scaled.glyph_id(ch)))
@@ -957,6 +1057,46 @@ mod tests {
                 && pixel & 0xff > 0x80),
             "button labels"
         );
+    }
+
+    #[test]
+    fn toast_draws_panel_text_above_toolbar() {
+        use super::draw_toast;
+
+        let (width, height) = (800u32, 600u32);
+        let mut buffer = vec![0x202020u32; (width * height) as usize];
+        let panel = draw_toast(
+            &mut buffer,
+            width,
+            height,
+            1.0,
+            Some("Copied #112233"),
+            true,
+        )
+        .expect("toast drawn");
+        let toolbar = crate::toolbar::layout(width, height, 1.0).unwrap();
+        assert!(
+            panel.1 + panel.3 as i64 <= toolbar.panel.1,
+            "sits above toolbar"
+        );
+        assert!(buffer.contains(&0x181818), "toast panel");
+        assert!(buffer.contains(&0x4a90e2), "toast accent");
+        assert!(
+            buffer.iter().any(|&pixel| pixel >> 16 & 0xff > 0x80
+                && pixel >> 8 & 0xff > 0x80
+                && pixel & 0xff > 0x80),
+            "toast text"
+        );
+    }
+
+    #[test]
+    fn toast_ignores_empty_text() {
+        use super::draw_toast;
+
+        let mut buffer = vec![0x202020u32; 100 * 100];
+        assert!(draw_toast(&mut buffer, 100, 100, 1.0, None, false).is_none());
+        assert!(draw_toast(&mut buffer, 100, 100, 1.0, Some(""), false).is_none());
+        assert!(buffer.iter().all(|&pixel| pixel == 0x202020));
     }
 
     #[test]

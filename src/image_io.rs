@@ -45,7 +45,7 @@ pub(crate) fn apply_orientation(
 impl App {
     pub(crate) fn save_crop(&mut self) {
         let Some(rect) = self.crop_rect else {
-            self.status_notice = Some("Crop: chọn vùng trước".to_string());
+            self.show_toast("Crop: chọn vùng trước".to_string());
             return;
         };
         let Some(source) = self.images.get(self.image_index).cloned() else {
@@ -97,9 +97,9 @@ impl App {
                 self.image_index = index;
                 self.load_image(output.to_string_lossy().as_ref());
                 self.reset_view();
-                self.status_notice = Some(format!("Crop saved: {name}"));
+                self.show_toast(format!("Crop saved: {name}"));
             }
-            Err(error) => self.status_notice = Some(format!("Crop save failed: {error}")),
+            Err(error) => self.show_toast(format!("Crop save failed: {error}")),
         }
         self.update_window_title();
         if let Some(window) = self.window {
@@ -313,7 +313,7 @@ end try"#,
 
         let image_path = PathBuf::from(path);
         self.load_error = None;
-        self.status_notice = None;
+        self.clear_toast();
         self.picker_active = false;
         self.picker_color = None;
         self.recent_images.retain(|recent| recent != &image_path);
@@ -553,7 +553,7 @@ end try"#,
                     .file_name()
                     .and_then(|name| name.to_str())
                     .unwrap_or("clean copy");
-                self.status_notice = Some(format!("Metadata removed - {saved}"));
+                self.show_toast(format!("Metadata removed - {saved}"));
 
                 if self.verbose {
                     debug_log(format!(
@@ -564,7 +564,7 @@ end try"#,
                 }
             }
             Err(error) => {
-                self.status_notice = Some(format!("Metadata strip failed: {error}"));
+                self.show_toast(format!("Metadata strip failed: {error}"));
 
                 if self.verbose {
                     debug_log(format!(
