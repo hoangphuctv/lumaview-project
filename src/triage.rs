@@ -250,10 +250,19 @@ mod tests {
     fn unique_trash_path_avoids_collisions() {
         let dir = unique_dir("unique");
         std::fs::write(dir.join("a.jpg"), b"1").unwrap();
-        assert_eq!(unique_trash_path(&dir, OsStr::new("a.jpg")), dir.join("a-2.jpg"));
+        assert_eq!(
+            unique_trash_path(&dir, OsStr::new("a.jpg")),
+            dir.join("a-2.jpg")
+        );
         std::fs::write(dir.join("a-2.jpg"), b"2").unwrap();
-        assert_eq!(unique_trash_path(&dir, OsStr::new("a.jpg")), dir.join("a-3.jpg"));
-        assert_eq!(unique_trash_path(&dir, OsStr::new("b.jpg")), dir.join("b.jpg"));
+        assert_eq!(
+            unique_trash_path(&dir, OsStr::new("a.jpg")),
+            dir.join("a-3.jpg")
+        );
+        assert_eq!(
+            unique_trash_path(&dir, OsStr::new("b.jpg")),
+            dir.join("b.jpg")
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -350,7 +359,12 @@ mod tests {
         app.undo_triage();
         assert_eq!(std::fs::read(&source).unwrap(), b"new file");
         assert_eq!(app.triage_undo.len(), 1);
-        assert!(app.status_notice.as_deref().unwrap().contains("Undo failed"));
+        assert!(
+            app.status_notice
+                .as_deref()
+                .unwrap()
+                .contains("Undo failed")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
