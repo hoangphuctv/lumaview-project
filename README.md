@@ -29,7 +29,7 @@ Hỗ trợ:
 - Kéo chuột để di chuyển ảnh khi đã zoom
 - `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
-- Quick Color Picker: nhấn `P`, đưa con trỏ lên ảnh để xem HEX/RGB; `Ctrl/Cmd+Shift+C` sao chép mã HEX
+- Quick Color Picker: nhấn `P`, đưa con trỏ lên ảnh để xem HEX/RGB; click chuột trái để sao chép mã HEX (hoặc `Ctrl/Cmd+Shift+C`)
 - Instant Crop: nhấn `C`, kéo chọn vùng hoặc kéo cạnh/góc để chỉnh khung, kéo bên trong để di chuyển; `1` = 1:1, `2` = 4:3, `3` = 16:9, `F` = tự do; `Enter` lưu bản PNG mới, thêm vào danh sách và mở ngay, `Esc` hủy (không ghi đè ảnh gốc)
 - Fullscreen
 - Tự xoay ảnh đúng chiều theo thẻ EXIF Orientation (ảnh chụp từ điện thoại)
@@ -55,7 +55,7 @@ Phím tắt:
 - `P`: bật/tắt Quick Color Picker
 - `Delete` / `Backspace`: xoá ảnh hiện tại vào `.lumaview-trash`; `Ctrl/Cmd+Z`: hoàn tác
 - `C`: bật/tắt Instant Crop; kéo cạnh/góc để resize khung, kéo bên trong để di chuyển; `1` / `2` / `3` / `F`: chọn tỷ lệ crop (nhấn khi chưa crop cũng tự bật crop); `Enter`: lưu crop thành file mới; `Esc`: hủy crop
-- Khi picker bật, `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
+- Khi picker bật, click chuột trái hoặc `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
 - `U`: tải và cài bản cập nhật khi có bản mới
 
 Công nghệ chính:

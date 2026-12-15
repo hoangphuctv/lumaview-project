@@ -576,6 +576,9 @@ impl ApplicationHandler for App {
 
                     if self.picker_active {
                         self.update_picker_sample();
+                        if state == winit::event::ElementState::Pressed {
+                            self.copy_picker_color();
+                        }
                         return;
                     }
 
