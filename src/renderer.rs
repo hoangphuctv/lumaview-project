@@ -845,6 +845,14 @@ fn draw_toolbar(
     }
 }
 
+/// One icon is a set of stroked paths and filled dots in a 16x16 design grid
+/// with the origin at the top-left corner.
+enum IconShape {
+    Path(Vec<(f32, f32)>, bool),
+    Dot { x: f32, y: f32, r: f32 },
+    Triangle([(f32, f32); 3]),
+}
+
 fn draw_toolbar_icon(
     buffer: &mut [u32],
     width: u32,
@@ -856,219 +864,275 @@ fn draw_toolbar_icon(
     scale: f64,
     color: u32,
 ) {
-    use crate::toolbar::ToolbarAction;
+    const ICON_SIZE: f32 = 16.0;
+    const STROKE_WIDTH: f32 = 1.5;
 
-    let origin_x = button_x + (button_width as f64 - 16.0 * scale).round() as i64 / 2;
-    let origin_y = button_y + (2.0 * scale).round() as i64;
-    let thickness = scale.ceil() as u32;
-    let path = |points: &[(i32, i32)], closed: bool, buffer: &mut [u32]| {
-        for pair in points.windows(2) {
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, pair[0].0, pair[0].1, pair[1].0,
-                pair[1].1, scale, thickness, color,
-            );
-        }
-        if closed && let (Some(first), Some(last)) = (points.first(), points.last()) {
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, last.0, last.1, first.0, first.1, scale,
-                thickness, color,
-            );
-        }
-    };
+    let scale = scale as f32;
+    let origin_x = button_x as f32 + (button_width as f32 - ICON_SIZE * scale) / 2.0;
+    let origin_y = button_y as f32 + 2.0 * scale;
+    let half_stroke = STROKE_WIDTH * 0.5;
+    let pixel_size = 1.0 / scale;
+    let shapes = toolbar_icon(action);
 
-    match action {
-        ToolbarAction::Prev => path(&[(11, 3), (5, 9), (11, 15)], false, buffer),
-        ToolbarAction::Next => path(&[(5, 3), (11, 9), (5, 15)], false, buffer),
-        ToolbarAction::ZoomOut | ToolbarAction::ZoomIn => {
-            path(
-                &[
-                    (10, 3),
-                    (12, 4),
-                    (13, 6),
-                    (13, 9),
-                    (11, 11),
-                    (8, 11),
-                    (6, 9),
-                    (6, 6),
-                    (8, 4),
-                ],
-                true,
-                buffer,
-            );
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 11, 11, 15, 15, scale, thickness, color,
-            );
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 8, 7, 11, 7, scale, thickness, color,
-            );
-            if action == ToolbarAction::ZoomIn {
-                draw_icon_line(
-                    buffer, width, height, origin_x, origin_y, 9, 6, 9, 9, scale, thickness, color,
-                );
-            }
-        }
-        ToolbarAction::Fit => {
-            path(&[(6, 3), (3, 3), (3, 6)], false, buffer);
-            path(&[(10, 3), (13, 3), (13, 6)], false, buffer);
-            path(&[(3, 10), (3, 13), (6, 13)], false, buffer);
-            path(&[(13, 10), (13, 13), (10, 13)], false, buffer);
-        }
-        ToolbarAction::RotateLeft => {
-            path(
-                &[
-                    (11, 4),
-                    (8, 3),
-                    (5, 4),
-                    (3, 7),
-                    (3, 10),
-                    (5, 13),
-                    (8, 14),
-                    (11, 13),
-                ],
-                false,
-                buffer,
-            );
-            path(&[(11, 4), (11, 8), (7, 7)], false, buffer);
-        }
-        ToolbarAction::RotateRight => {
-            path(
-                &[
-                    (5, 4),
-                    (8, 3),
-                    (11, 4),
-                    (13, 7),
-                    (13, 10),
-                    (11, 13),
-                    (8, 14),
-                    (5, 13),
-                ],
-                false,
-                buffer,
-            );
-            path(&[(5, 4), (5, 8), (9, 7)], false, buffer);
-        }
-        ToolbarAction::Crop => {
-            path(&[(6, 3), (3, 3), (3, 6)], false, buffer);
-            path(&[(10, 3), (13, 3), (13, 6)], false, buffer);
-            path(&[(3, 10), (3, 13), (6, 13)], false, buffer);
-            path(&[(13, 10), (13, 13), (10, 13)], false, buffer);
-        }
-        ToolbarAction::Picker => {
-            path(&[(4, 12), (11, 5), (13, 7), (6, 14), (4, 14)], true, buffer);
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 10, 6, 12, 8, scale, thickness, color,
-            );
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 3, 15, 7, 11, scale, thickness, color,
-            );
-        }
-        ToolbarAction::Info => {
-            path(
-                &[
-                    (8, 2),
-                    (11, 3),
-                    (13, 5),
-                    (14, 8),
-                    (13, 11),
-                    (11, 13),
-                    (8, 14),
-                    (5, 13),
-                    (3, 11),
-                    (2, 8),
-                    (3, 5),
-                    (5, 3),
-                ],
-                true,
-                buffer,
-            );
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 8, 7, 8, 11, scale, thickness, color,
-            );
-            draw_rect(
-                buffer,
-                width,
-                height,
-                origin_x + (7.0 * scale) as i64,
-                origin_y + (4.0 * scale) as i64,
-                thickness,
-                thickness,
-                color,
-            );
-        }
-        ToolbarAction::Gallery => {
-            for row in 0..3 {
-                for column in 0..3 {
-                    draw_rect(
-                        buffer,
-                        width,
-                        height,
-                        origin_x + ((3 + column * 5) as f64 * scale).round() as i64,
-                        origin_y + ((3 + row * 5) as f64 * scale).round() as i64,
-                        thickness * 2,
-                        thickness * 2,
-                        color,
-                    );
+    let x_start = (origin_x.floor() as i64 - 1).max(0);
+    let y_start = (origin_y.floor() as i64 - 1).max(0);
+    let x_end = ((origin_x + ICON_SIZE * scale).ceil() as i64 + 1).min(width as i64);
+    let y_end = ((origin_y + ICON_SIZE * scale).ceil() as i64 + 1).min(height as i64);
+
+    for py in y_start..y_end {
+        for px in x_start..x_end {
+            // Sample at the pixel center and map back into icon space so the
+            // same geometry stays crisp at any UI scale.
+            let sample_x = (px as f32 + 0.5 - origin_x) / scale;
+            let sample_y = (py as f32 + 0.5 - origin_y) / scale;
+            let mut coverage = 0.0f32;
+            for shape in &shapes {
+                coverage = coverage.max(icon_coverage(
+                    shape,
+                    sample_x,
+                    sample_y,
+                    half_stroke,
+                    pixel_size,
+                ));
+                if coverage >= 1.0 {
+                    break;
                 }
             }
-        }
-        ToolbarAction::Delete => {
-            path(&[(4, 5), (12, 5), (11, 13), (5, 13)], true, buffer);
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 3, 4, 13, 4, scale, thickness, color,
-            );
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 6, 2, 10, 2, scale, thickness, color,
-            );
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 7, 7, 7, 11, scale, thickness, color,
-            );
-            draw_icon_line(
-                buffer, width, height, origin_x, origin_y, 9, 7, 9, 11, scale, thickness, color,
-            );
+            if coverage > 0.0 {
+                blend_pixel(buffer, (py * width as i64 + px) as usize, color, coverage);
+            }
         }
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_icon_line(
-    buffer: &mut [u32],
-    width: u32,
-    height: u32,
-    origin_x: i64,
-    origin_y: i64,
-    x0: i32,
-    y0: i32,
-    x1: i32,
-    y1: i32,
-    scale: f64,
-    thickness: u32,
-    color: u32,
-) {
-    let mut x0 = origin_x + (x0 as f64 * scale).round() as i64;
-    let mut y0 = origin_y + (y0 as f64 * scale).round() as i64;
-    let x1 = origin_x + (x1 as f64 * scale).round() as i64;
-    let y1 = origin_y + (y1 as f64 * scale).round() as i64;
-    let dx = (x1 - x0).abs();
-    let sx = if x0 < x1 { 1 } else { -1 };
-    let dy = -(y1 - y0).abs();
-    let sy = if y0 < y1 { 1 } else { -1 };
-    let mut error = dx + dy;
+/// Builds the icon geometry for `action` in a 16x16 grid.
+fn toolbar_icon(action: crate::toolbar::ToolbarAction) -> Vec<IconShape> {
+    use crate::toolbar::ToolbarAction;
 
-    loop {
-        draw_rect(buffer, width, height, x0, y0, thickness, thickness, color);
-        if x0 == x1 && y0 == y1 {
-            break;
+    let mut shapes = Vec::new();
+    match action {
+        ToolbarAction::Prev => {
+            shapes.push(icon_path(&[(11.0, 3.5), (5.0, 8.0), (11.0, 12.5)], false));
         }
-        let doubled_error = 2 * error;
-        if doubled_error >= dy {
-            error += dy;
-            x0 += sx;
+        ToolbarAction::Next => {
+            shapes.push(icon_path(&[(5.0, 3.5), (11.0, 8.0), (5.0, 12.5)], false));
         }
-        if doubled_error <= dx {
-            error += dx;
-            y0 += sy;
+        ToolbarAction::ZoomOut | ToolbarAction::ZoomIn => {
+            push_icon_circle(&mut shapes, 7.0, 7.0, 4.3);
+            shapes.push(icon_path(&[(9.9, 9.9), (14.0, 14.0)], false));
+            shapes.push(icon_path(&[(4.8, 7.0), (9.2, 7.0)], false));
+            if action == ToolbarAction::ZoomIn {
+                shapes.push(icon_path(&[(7.0, 4.8), (7.0, 9.2)], false));
+            }
+        }
+        ToolbarAction::Fit => {
+            shapes.push(icon_path(&[(6.0, 3.0), (3.0, 3.0), (3.0, 6.0)], false));
+            shapes.push(icon_path(&[(10.0, 3.0), (13.0, 3.0), (13.0, 6.0)], false));
+            shapes.push(icon_path(&[(3.0, 10.0), (3.0, 13.0), (6.0, 13.0)], false));
+            shapes.push(icon_path(
+                &[(13.0, 10.0), (13.0, 13.0), (10.0, 13.0)],
+                false,
+            ));
+        }
+        ToolbarAction::RotateLeft | ToolbarAction::RotateRight => {
+            let start = 0.0;
+            let end = 1.5 * std::f32::consts::PI;
+            push_icon_arc(&mut shapes, 8.0, 8.0, 5.2, start, end);
+            push_icon_arrowhead(&mut shapes, 8.0, 8.0, 5.2, end, 2.2);
+            if action == ToolbarAction::RotateLeft {
+                mirror_icon(&mut shapes);
+            }
+        }
+        ToolbarAction::Crop => {
+            shapes.push(icon_path(&[(5.5, 2.5), (5.5, 10.5), (13.5, 10.5)], false));
+            shapes.push(icon_path(&[(2.5, 5.5), (10.5, 5.5), (10.5, 13.5)], false));
+        }
+        ToolbarAction::Picker => {
+            // Eyedropper: barrel, tip and handle.
+            shapes.push(icon_path(
+                &[(4.0, 12.0), (10.0, 6.0), (12.0, 8.0), (6.0, 14.0)],
+                true,
+            ));
+            shapes.push(icon_path(&[(4.0, 12.0), (2.5, 14.5)], false));
+            shapes.push(icon_path(&[(10.0, 6.0), (12.5, 3.5)], false));
+            shapes.push(IconShape::Dot {
+                x: 13.2,
+                y: 2.8,
+                r: 1.1,
+            });
+        }
+        ToolbarAction::Info => {
+            push_icon_circle(&mut shapes, 8.0, 8.0, 5.5);
+            shapes.push(icon_path(&[(8.0, 7.4), (8.0, 11.6)], false));
+            shapes.push(IconShape::Dot {
+                x: 8.0,
+                y: 4.8,
+                r: 0.95,
+            });
+        }
+        ToolbarAction::Gallery => {
+            for row in 0..2 {
+                for column in 0..2 {
+                    let x = 2.5 + column as f32 * 6.0;
+                    let y = 2.5 + row as f32 * 6.0;
+                    shapes.push(icon_path(
+                        &[(x, y), (x + 5.0, y), (x + 5.0, y + 5.0), (x, y + 5.0)],
+                        true,
+                    ));
+                }
+            }
+        }
+        ToolbarAction::Delete => {
+            shapes.push(icon_path(&[(2.5, 4.5), (13.5, 4.5)], false));
+            shapes.push(icon_path(
+                &[(6.0, 4.5), (6.0, 2.5), (10.0, 2.5), (10.0, 4.5)],
+                false,
+            ));
+            shapes.push(icon_path(
+                &[(4.5, 4.5), (5.0, 13.5), (11.0, 13.5), (11.5, 4.5)],
+                false,
+            ));
+            shapes.push(icon_path(&[(7.0, 7.0), (7.0, 11.3)], false));
+            shapes.push(icon_path(&[(9.0, 7.0), (9.0, 11.3)], false));
         }
     }
+
+    shapes
+}
+
+fn icon_path(points: &[(f32, f32)], closed: bool) -> IconShape {
+    IconShape::Path(points.to_vec(), closed)
+}
+
+fn push_icon_circle(shapes: &mut Vec<IconShape>, x: f32, y: f32, radius: f32) {
+    push_icon_arc(shapes, x, y, radius, 0.0, std::f32::consts::TAU);
+}
+
+fn push_icon_arc(shapes: &mut Vec<IconShape>, x: f32, y: f32, radius: f32, start: f32, end: f32) {
+    const STEPS: usize = 48;
+    let mut points = Vec::with_capacity(STEPS + 1);
+    for step in 0..=STEPS {
+        let angle = start + (end - start) * step as f32 / STEPS as f32;
+        points.push((x + radius * angle.cos(), y + radius * angle.sin()));
+    }
+    shapes.push(IconShape::Path(points, false));
+}
+
+/// Adds a filled arrowhead at the end of an arc pointing along its tangent.
+fn push_icon_arrowhead(
+    shapes: &mut Vec<IconShape>,
+    x: f32,
+    y: f32,
+    radius: f32,
+    angle: f32,
+    size: f32,
+) {
+    let point = (x + radius * angle.cos(), y + radius * angle.sin());
+    let tangent = (-angle.sin(), angle.cos());
+    let normal = (-tangent.1, tangent.0);
+    let tip = (point.0 + tangent.0 * size, point.1 + tangent.1 * size);
+    let base = (
+        point.0 - tangent.0 * size * 0.35,
+        point.1 - tangent.1 * size * 0.35,
+    );
+    let half_base = size * 0.7;
+    let wing_a = (base.0 + normal.0 * half_base, base.1 + normal.1 * half_base);
+    let wing_b = (base.0 - normal.0 * half_base, base.1 - normal.1 * half_base);
+    shapes.push(IconShape::Triangle([tip, wing_a, wing_b]));
+}
+
+fn mirror_icon(shapes: &mut [IconShape]) {
+    for shape in shapes {
+        match shape {
+            IconShape::Path(points, _) => {
+                for point in points {
+                    point.0 = 16.0 - point.0;
+                }
+            }
+            IconShape::Dot { x, .. } => *x = 16.0 - *x,
+            IconShape::Triangle(points) => {
+                for point in points {
+                    point.0 = 16.0 - point.0;
+                }
+            }
+        }
+    }
+}
+
+fn icon_coverage(shape: &IconShape, x: f32, y: f32, half_stroke: f32, pixel_size: f32) -> f32 {
+    match shape {
+        IconShape::Dot {
+            x: center_x,
+            y: center_y,
+            r,
+        } => {
+            let distance = ((x - center_x).powi(2) + (y - center_y).powi(2)).sqrt() - r;
+            (pixel_size * 0.5 - distance).clamp(0.0, 1.0)
+        }
+        IconShape::Path(points, closed) => {
+            let mut nearest = f32::MAX;
+            for pair in points.windows(2) {
+                nearest = nearest.min(segment_distance(x, y, pair[0], pair[1]));
+            }
+            if *closed && points.len() > 2 {
+                nearest = nearest.min(segment_distance(x, y, points[points.len() - 1], points[0]));
+            }
+            (half_stroke + pixel_size * 0.5 - nearest).clamp(0.0, 1.0)
+        }
+        IconShape::Triangle(points) => {
+            // Supersample filled shapes to keep diagonal edges smooth.
+            const GRID: usize = 4;
+            let step = pixel_size / GRID as f32;
+            let offset = pixel_size * 0.5;
+            let mut inside = 0usize;
+            for row in 0..GRID {
+                for column in 0..GRID {
+                    let sx = x - offset + (column as f32 + 0.5) * step;
+                    let sy = y - offset + (row as f32 + 0.5) * step;
+                    if point_in_triangle((sx, sy), points) {
+                        inside += 1;
+                    }
+                }
+            }
+            inside as f32 / (GRID * GRID) as f32
+        }
+    }
+}
+
+fn point_in_triangle(point: (f32, f32), triangle: &[(f32, f32); 3]) -> bool {
+    let sign = |a: (f32, f32), b: (f32, f32)| {
+        (point.0 - b.0) * (a.1 - b.1) - (a.0 - b.0) * (point.1 - b.1)
+    };
+    let d1 = sign(triangle[0], triangle[1]);
+    let d2 = sign(triangle[1], triangle[2]);
+    let d3 = sign(triangle[2], triangle[0]);
+    let has_negative = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_positive = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_negative && has_positive)
+}
+
+fn segment_distance(x: f32, y: f32, a: (f32, f32), b: (f32, f32)) -> f32 {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let length_squared = dx * dx + dy * dy;
+    let t = if length_squared <= f32::EPSILON {
+        0.0
+    } else {
+        (((x - a.0) * dx + (y - a.1) * dy) / length_squared).clamp(0.0, 1.0)
+    };
+    ((x - (a.0 + t * dx)).powi(2) + (y - (a.1 + t * dy)).powi(2)).sqrt()
+}
+
+fn blend_pixel(buffer: &mut [u32], index: usize, color: u32, coverage: f32) {
+    let coverage = coverage.clamp(0.0, 1.0);
+    let destination = buffer[index];
+    let mix = |shift: u32| {
+        let source = ((color >> shift) & 0xff) as f32;
+        let dest = ((destination >> shift) & 0xff) as f32;
+        (source * coverage + dest * (1.0 - coverage))
+            .round()
+            .clamp(0.0, 255.0) as u32
+    };
+    buffer[index] = (mix(16) << 16) | (mix(8) << 8) | mix(0);
 }
 
 /// Draws a transient bottom-center toast, positioned above the toolbar when
@@ -1296,9 +1360,11 @@ mod tests {
             let icon_area = (((y as u32) * width + x as u32) as usize)
                 ..(((y as u32 + 20) * width + x as u32 + button_width) as usize);
             assert!(
-                icon_area
-                    .step_by(1)
-                    .any(|index| buffer.get(index) == Some(&0xe8e8e8)),
+                icon_area.step_by(1).any(|index| {
+                    buffer.get(index).is_some_and(|&pixel| {
+                        pixel >> 16 & 0xff > 0x80 && pixel >> 8 & 0xff > 0x80 && pixel & 0xff > 0x80
+                    })
+                }),
                 "icon for {:?}",
                 button.action
             );
