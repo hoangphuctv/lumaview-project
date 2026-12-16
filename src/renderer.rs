@@ -778,7 +778,7 @@ fn draw_toolbar(
     };
 
     let ui_scale = scale_factor.clamp(1.0, 2.0);
-    let scale = PxScale::from((12.0 * ui_scale) as f32);
+    let scale = PxScale::from((10.0 * ui_scale) as f32);
     let scaled = font.as_scaled(scale);
     let (panel_x, panel_y, panel_width, panel_height) = layout.panel;
 
@@ -816,9 +816,22 @@ fn draw_toolbar(
             background,
         );
 
+        let icon_color = 0xe8e8e8;
+        draw_toolbar_icon(
+            buffer,
+            width,
+            height,
+            button.action,
+            x,
+            y,
+            button_width,
+            ui_scale,
+            icon_color,
+        );
+
         let label_width = text_width(&scaled, button.label);
         let text_x = x as f32 + (button_width as f32 - label_width) / 2.0;
-        let baseline = y as f32 + (button_height as f32 - scaled.height()) / 2.0 + scaled.ascent();
+        let baseline = y as f32 + (22.0 * ui_scale) as f32 + scaled.ascent();
         draw_text(
             buffer,
             width,
@@ -829,6 +842,232 @@ fn draw_toolbar(
             font,
             scale,
         );
+    }
+}
+
+fn draw_toolbar_icon(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    action: crate::toolbar::ToolbarAction,
+    button_x: i64,
+    button_y: i64,
+    button_width: u32,
+    scale: f64,
+    color: u32,
+) {
+    use crate::toolbar::ToolbarAction;
+
+    let origin_x = button_x + (button_width as f64 - 16.0 * scale).round() as i64 / 2;
+    let origin_y = button_y + (2.0 * scale).round() as i64;
+    let thickness = scale.ceil() as u32;
+    let path = |points: &[(i32, i32)], closed: bool, buffer: &mut [u32]| {
+        for pair in points.windows(2) {
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, pair[0].0, pair[0].1, pair[1].0,
+                pair[1].1, scale, thickness, color,
+            );
+        }
+        if closed && let (Some(first), Some(last)) = (points.first(), points.last()) {
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, last.0, last.1, first.0, first.1, scale,
+                thickness, color,
+            );
+        }
+    };
+
+    match action {
+        ToolbarAction::Prev => path(&[(11, 3), (5, 9), (11, 15)], false, buffer),
+        ToolbarAction::Next => path(&[(5, 3), (11, 9), (5, 15)], false, buffer),
+        ToolbarAction::ZoomOut | ToolbarAction::ZoomIn => {
+            path(
+                &[
+                    (10, 3),
+                    (12, 4),
+                    (13, 6),
+                    (13, 9),
+                    (11, 11),
+                    (8, 11),
+                    (6, 9),
+                    (6, 6),
+                    (8, 4),
+                ],
+                true,
+                buffer,
+            );
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 11, 11, 15, 15, scale, thickness, color,
+            );
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 8, 7, 11, 7, scale, thickness, color,
+            );
+            if action == ToolbarAction::ZoomIn {
+                draw_icon_line(
+                    buffer, width, height, origin_x, origin_y, 9, 6, 9, 9, scale, thickness, color,
+                );
+            }
+        }
+        ToolbarAction::Fit => {
+            path(&[(6, 3), (3, 3), (3, 6)], false, buffer);
+            path(&[(10, 3), (13, 3), (13, 6)], false, buffer);
+            path(&[(3, 10), (3, 13), (6, 13)], false, buffer);
+            path(&[(13, 10), (13, 13), (10, 13)], false, buffer);
+        }
+        ToolbarAction::RotateLeft => {
+            path(
+                &[
+                    (11, 4),
+                    (8, 3),
+                    (5, 4),
+                    (3, 7),
+                    (3, 10),
+                    (5, 13),
+                    (8, 14),
+                    (11, 13),
+                ],
+                false,
+                buffer,
+            );
+            path(&[(11, 4), (11, 8), (7, 7)], false, buffer);
+        }
+        ToolbarAction::RotateRight => {
+            path(
+                &[
+                    (5, 4),
+                    (8, 3),
+                    (11, 4),
+                    (13, 7),
+                    (13, 10),
+                    (11, 13),
+                    (8, 14),
+                    (5, 13),
+                ],
+                false,
+                buffer,
+            );
+            path(&[(5, 4), (5, 8), (9, 7)], false, buffer);
+        }
+        ToolbarAction::Crop => {
+            path(&[(6, 3), (3, 3), (3, 6)], false, buffer);
+            path(&[(10, 3), (13, 3), (13, 6)], false, buffer);
+            path(&[(3, 10), (3, 13), (6, 13)], false, buffer);
+            path(&[(13, 10), (13, 13), (10, 13)], false, buffer);
+        }
+        ToolbarAction::Picker => {
+            path(&[(4, 12), (11, 5), (13, 7), (6, 14), (4, 14)], true, buffer);
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 10, 6, 12, 8, scale, thickness, color,
+            );
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 3, 15, 7, 11, scale, thickness, color,
+            );
+        }
+        ToolbarAction::Info => {
+            path(
+                &[
+                    (8, 2),
+                    (11, 3),
+                    (13, 5),
+                    (14, 8),
+                    (13, 11),
+                    (11, 13),
+                    (8, 14),
+                    (5, 13),
+                    (3, 11),
+                    (2, 8),
+                    (3, 5),
+                    (5, 3),
+                ],
+                true,
+                buffer,
+            );
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 8, 7, 8, 11, scale, thickness, color,
+            );
+            draw_rect(
+                buffer,
+                width,
+                height,
+                origin_x + (7.0 * scale) as i64,
+                origin_y + (4.0 * scale) as i64,
+                thickness,
+                thickness,
+                color,
+            );
+        }
+        ToolbarAction::Gallery => {
+            for row in 0..3 {
+                for column in 0..3 {
+                    draw_rect(
+                        buffer,
+                        width,
+                        height,
+                        origin_x + ((3 + column * 5) as f64 * scale).round() as i64,
+                        origin_y + ((3 + row * 5) as f64 * scale).round() as i64,
+                        thickness * 2,
+                        thickness * 2,
+                        color,
+                    );
+                }
+            }
+        }
+        ToolbarAction::Delete => {
+            path(&[(4, 5), (12, 5), (11, 13), (5, 13)], true, buffer);
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 3, 4, 13, 4, scale, thickness, color,
+            );
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 6, 2, 10, 2, scale, thickness, color,
+            );
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 7, 7, 7, 11, scale, thickness, color,
+            );
+            draw_icon_line(
+                buffer, width, height, origin_x, origin_y, 9, 7, 9, 11, scale, thickness, color,
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_icon_line(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    origin_x: i64,
+    origin_y: i64,
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    scale: f64,
+    thickness: u32,
+    color: u32,
+) {
+    let mut x0 = origin_x + (x0 as f64 * scale).round() as i64;
+    let mut y0 = origin_y + (y0 as f64 * scale).round() as i64;
+    let x1 = origin_x + (x1 as f64 * scale).round() as i64;
+    let y1 = origin_y + (y1 as f64 * scale).round() as i64;
+    let dx = (x1 - x0).abs();
+    let sx = if x0 < x1 { 1 } else { -1 };
+    let dy = -(y1 - y0).abs();
+    let sy = if y0 < y1 { 1 } else { -1 };
+    let mut error = dx + dy;
+
+    loop {
+        draw_rect(buffer, width, height, x0, y0, thickness, thickness, color);
+        if x0 == x1 && y0 == y1 {
+            break;
+        }
+        let doubled_error = 2 * error;
+        if doubled_error >= dy {
+            error += dy;
+            x0 += sx;
+        }
+        if doubled_error <= dx {
+            error += dx;
+            y0 += sy;
+        }
     }
 }
 
@@ -1051,6 +1290,19 @@ mod tests {
         assert!(buffer.contains(&0x181818), "toolbar panel");
         assert!(buffer.contains(&0x4a90e2), "active crop button");
         assert!(buffer.contains(&0x3c3c3c), "hovered button");
+        let layout = crate::toolbar::layout(width, height, 1.0).unwrap();
+        for button in layout.buttons {
+            let (x, y, button_width, _) = button.rect;
+            let icon_area = (((y as u32) * width + x as u32) as usize)
+                ..(((y as u32 + 20) * width + x as u32 + button_width) as usize);
+            assert!(
+                icon_area
+                    .step_by(1)
+                    .any(|index| buffer.get(index) == Some(&0xe8e8e8)),
+                "icon for {:?}",
+                button.action
+            );
+        }
         assert!(
             buffer.iter().any(|&pixel| pixel >> 16 & 0xff > 0x80
                 && pixel >> 8 & 0xff > 0x80

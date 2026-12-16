@@ -92,7 +92,7 @@ pub(crate) fn layout(width: u32, height: u32, scale_factor: f64) -> Option<Toolb
     let bottom_margin = (12.0 * ui_scale).round() as i64;
     let panel_padding = (8.0 * ui_scale).round() as i64;
     let gap = (4.0 * ui_scale).round() as i64;
-    let panel_height = (36.0 * ui_scale).round() as i64;
+    let panel_height = (44.0 * ui_scale).round() as i64;
     let min_button_width = (28.0 * ui_scale).round() as i64;
     let preferred_button_width = (58.0 * ui_scale).round() as i64;
     let count = BUTTONS.len() as i64;
