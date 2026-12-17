@@ -18,10 +18,10 @@ pub(crate) enum ToolbarAction {
 /// Fixed button order and labels. Short ASCII labels keep glyph coverage
 /// predictable with the bundled vector font.
 pub(crate) const BUTTONS: [(ToolbarAction, &str); 12] = [
-    (ToolbarAction::Prev, "<"),
-    (ToolbarAction::Next, ">"),
-    (ToolbarAction::ZoomOut, "-"),
-    (ToolbarAction::ZoomIn, "+"),
+    (ToolbarAction::Prev, "Prev"),
+    (ToolbarAction::Next, "Next"),
+    (ToolbarAction::ZoomOut, "Out"),
+    (ToolbarAction::ZoomIn, "In"),
     (ToolbarAction::Fit, "Fit"),
     (ToolbarAction::RotateLeft, "RotL"),
     (ToolbarAction::RotateRight, "RotR"),
