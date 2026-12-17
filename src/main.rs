@@ -267,7 +267,7 @@ impl App {
             picker_active: false,
             picker_color: None,
             crop_active: false,
-            crop_ratio: crop::CropRatio::Square,
+            crop_ratio: crop::CropRatio::Free,
             crop_rect: None,
             crop_drag: None,
             triage_undo: Vec::new(),

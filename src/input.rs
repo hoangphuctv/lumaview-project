@@ -136,6 +136,17 @@ impl App {
         }
     }
 
+    fn crop_toast_text(&self, detail: Option<&str>) -> String {
+        let keys = "1/2/3 chọn tỷ lệ, F tự do, Enter lưu, Esc hủy";
+        match detail {
+            Some(detail) => format!("Crop {}: {} - {keys}", self.crop_ratio.label(), detail),
+            None => format!(
+                "Crop {}: kéo chọn hoặc kéo cạnh/góc, {keys}",
+                self.crop_ratio.label()
+            ),
+        }
+    }
+
     pub(crate) fn toggle_crop(&mut self) {
         self.crop_active = !self.crop_active;
         self.crop_drag = None;
@@ -144,11 +155,10 @@ impl App {
             self.crop_rect = self
                 .crop_dimensions()
                 .map(|(width, height)| centered_crop(width, height, self.crop_ratio));
-            self.show_toast(format!(
-                "Crop {}: kéo chọn hoặc kéo cạnh/góc, 1/2/3/F đổi tỷ lệ, Enter lưu, Esc hủy",
-                self.crop_ratio.label()
-            ));
+            let toast = self.crop_toast_text(None);
+            self.show_toast(toast);
         } else {
+            self.crop_ratio = CropRatio::Free;
             self.crop_rect = None;
             self.clear_toast();
         }
@@ -185,10 +195,8 @@ impl App {
         self.crop_rect = self
             .crop_dimensions()
             .map(|(width, height)| centered_crop(width, height, ratio));
-        self.show_toast(format!(
-            "Crop {}: kéo chọn hoặc kéo cạnh/góc, 1/2/3/F đổi tỷ lệ, Enter lưu, Esc hủy",
-            ratio.label()
-        ));
+        let toast = self.crop_toast_text(None);
+        self.show_toast(toast);
         self.update_window_title();
         if let Some(window) = self.window {
             window.request_redraw();
@@ -296,6 +304,8 @@ impl App {
             start_image: point,
             start_rect: rect,
         });
+        let toast = self.crop_toast_text(Some("kéo chọn vùng"));
+        self.show_toast(toast);
 
         if let Some(window) = self.window {
             window.request_redraw();
@@ -340,12 +350,9 @@ impl App {
         self.crop_drag = None;
 
         if let Some((_, _, width, height)) = self.crop_rect {
-            self.show_toast(format!(
-                "Crop {}: {} x {} - Enter lưu, Esc hủy",
-                self.crop_ratio.label(),
-                width,
-                height
-            ));
+            let detail = format!("{width} x {height}");
+            let toast = self.crop_toast_text(Some(&detail));
+            self.show_toast(toast);
         }
         self.update_window_title();
 
@@ -615,6 +622,32 @@ mod tests {
             rendered_pixel_at_cursor(0.0, 0.0, 20, 20, 1.0, 0.0, 0.0, 2, 2, &[0; 16]),
             None
         );
+    }
+
+    #[test]
+    fn crop_starts_free_and_presets_still_apply() {
+        use crate::App;
+        use crate::crop::{CropRatio, centered_crop};
+        use std::sync::Arc;
+
+        let mut app = App::new();
+        app.image = Some(Arc::new(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::new(160, 100),
+        )));
+
+        app.toggle_crop();
+        assert_eq!(app.crop_ratio, CropRatio::Free);
+        assert_eq!(
+            app.crop_rect,
+            Some(centered_crop(160, 100, CropRatio::Free))
+        );
+
+        app.choose_crop_ratio(CropRatio::Square);
+        assert_eq!(app.crop_ratio, CropRatio::Square);
+        assert_eq!(app.crop_rect, Some(centered_crop(160, 100, CropRatio::Square)));
+
+        app.toggle_crop();
+        assert_eq!(app.crop_ratio, CropRatio::Free);
     }
 
     #[test]
