@@ -88,6 +88,7 @@ impl App {
                 self.crop_active = false;
                 self.crop_drag = None;
                 self.crop_rect = None;
+                self.crop_ratio = crate::crop::CropRatio::Free;
 
                 // Put the crop right after the image it came from so going
                 // back returns to that image, then open the crop right away.
