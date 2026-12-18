@@ -57,6 +57,26 @@ fn derived_output_path(source: &Path, suffix: &str) -> PathBuf {
     output
 }
 
+fn blend_shape_pixel(raw: &mut [u8], width: u32, color: [u8; 3], x: i64, y: i64, cov: f32) {
+    let cov = cov.clamp(0.0, 1.0);
+    if cov <= 0.0 {
+        return;
+    }
+    let index = ((y as u32 * width + x as u32) * 4) as usize;
+    let old_alpha = raw[index + 3] as f32 / 255.0;
+    let out_alpha = cov + old_alpha * (1.0 - cov);
+    if out_alpha <= 0.0 {
+        return;
+    }
+    let dst_weight = old_alpha * (1.0 - cov);
+    for channel in 0..3 {
+        let src = color[channel] as f32 * cov;
+        let dst = raw[index + channel] as f32 * dst_weight;
+        raw[index + channel] = ((src + dst) / out_alpha).round().clamp(0.0, 255.0) as u8;
+    }
+    raw[index + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
+}
+
 impl App {
     fn open_derived_image(&mut self, output: PathBuf, image: image::DynamicImage, toast: String) {
         // Put the derived image right after the image it came from so going
@@ -122,8 +142,8 @@ impl App {
     }
 
     pub(crate) fn save_arrow_image(&mut self) {
-        if self.arrows.is_empty() {
-            self.show_toast("Arrow: vẽ mũi tên trước".to_string());
+        if self.arrows.is_empty() && self.rects.is_empty() {
+            self.show_toast("Arrow: vẽ mũi tên hoặc hình chữ nhật trước".to_string());
             self.update_window_title();
             return;
         }
@@ -143,7 +163,7 @@ impl App {
         let width = rgba.width();
         let height = rgba.height();
         let raw = rgba.as_mut();
-        let color = crate::crop::ARROW_COLOR;
+        let arrow_color = crate::crop::ARROW_COLOR;
         for arrow in &self.arrows {
             let arrow = crate::crop::clamp_arrow(arrow, width, height);
             crate::crop::rasterize_arrow(
@@ -151,26 +171,18 @@ impl App {
                 crate::crop::arrow_thickness(&arrow),
                 width,
                 height,
-                |x, y, cov| {
-                    let cov = cov.clamp(0.0, 1.0);
-                    if cov <= 0.0 {
-                        return;
-                    }
-                    let index = ((y as u32 * width + x as u32) * 4) as usize;
-                    let old_alpha = raw[index + 3] as f32 / 255.0;
-                    let out_alpha = cov + old_alpha * (1.0 - cov);
-                    if out_alpha <= 0.0 {
-                        return;
-                    }
-                    let dst_weight = old_alpha * (1.0 - cov);
-                    for channel in 0..3 {
-                        let src = color[channel] as f32 * cov;
-                        let dst = raw[index + channel] as f32 * dst_weight;
-                        raw[index + channel] =
-                            ((src + dst) / out_alpha).round().clamp(0.0, 255.0) as u8;
-                    }
-                    raw[index + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
-                },
+                |x, y, cov| blend_shape_pixel(raw, width, arrow_color, x, y, cov),
+            );
+        }
+        let rect_color = crate::crop::RECT_COLOR;
+        for rect in &self.rects {
+            let rect = crate::crop::clamp_rect(rect, width, height);
+            crate::crop::rasterize_rect(
+                &rect,
+                crate::crop::rect_thickness(&rect),
+                width,
+                height,
+                |x, y, cov| blend_shape_pixel(raw, width, rect_color, x, y, cov),
             );
         }
         let annotated = image::DynamicImage::ImageRgba8(rgba);
@@ -844,6 +856,52 @@ mod tests {
         second.arrows = vec![crate::crop::Arrow::new((4.0, 16.5), (28.0, 16.5), 32, 32)];
         second.save_arrow_image();
         assert!(dir.join("photo_arrow-2.png").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_arrow_image_bakes_rectangles_too() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_rect_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("photo.png");
+        let white = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            64,
+            48,
+            image::Rgba([255, 255, 255, 255]),
+        ));
+        white.save(&source).unwrap();
+
+        let mut app = App::new();
+        app.images = vec![source.clone()];
+        app.image_index = 0;
+        app.image = Some(Arc::new(white));
+        app.arrow_active = true;
+        app.draw_tool = crate::toolbar::DrawTool::Rectangle;
+        app.rects = vec![crate::crop::Rect {
+            x: 8.0,
+            y: 8.0,
+            width: 48.0,
+            height: 32.0,
+            thickness: 4.0,
+        }];
+        app.save_arrow_image();
+
+        let output = dir.join("photo_arrow.png");
+        assert!(output.exists(), "rectangle image should be created");
+        let baked = image::open(&output).unwrap().to_rgba8();
+        assert_eq!(baked.get_pixel(32, 8).0, [255, 64, 64, 255], "top edge");
+        assert_eq!(baked.get_pixel(32, 40).0, [255, 64, 64, 255], "bottom edge");
+        assert_eq!(baked.get_pixel(32, 24).0, [255, 255, 255, 255], "interior");
+        assert!(!app.arrow_active);
+        assert!(app.rects.is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -38,8 +38,10 @@ impl App {
         };
         let toolbar_state = ToolbarState {
             hovered: self.toolbar_hover,
+            sub_hovered: self.sub_toolbar_hover,
             crop_active: self.crop_active,
             arrow_active: self.arrow_active,
+            draw_tool: self.draw_tool,
             picker_active: self.picker_active,
             info_active: self.show_info,
         };
@@ -91,6 +93,8 @@ impl App {
             self.crop_rect,
             &self.arrows,
             self.selected_arrow,
+            &self.rects,
+            self.selected_rect,
             toolbar_state,
             toast_text.as_deref(),
             self.verbose,
@@ -272,6 +276,7 @@ impl App {
             scale,
             toast_text.as_deref(),
             false,
+            false,
         );
 
         buffer.present().expect("failed to present framebuffer");
@@ -293,10 +298,16 @@ fn draw_rect(
     rect_height: u32,
     color: u32,
 ) {
-    let x0 = x.max(0) as u32;
-    let y0 = y.max(0) as u32;
-    let x1 = (x + rect_width as i64).min(width as i64).max(0) as u32;
-    let y1 = (y + rect_height as i64).min(height as i64).max(0) as u32;
+    if rect_width == 0 || rect_height == 0 {
+        return;
+    }
+    let x0 = x.clamp(0, width as i64) as u32;
+    let y0 = y.clamp(0, height as i64) as u32;
+    let x1 = (x + rect_width as i64).clamp(0, width as i64) as u32;
+    let y1 = (y + rect_height as i64).clamp(0, height as i64) as u32;
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
 
     for py in y0..y1 {
         let start = (py * width + x0) as usize;
@@ -420,6 +431,8 @@ fn render_image(
     crop_rect: Option<(u32, u32, u32, u32)>,
     arrows: &[crate::crop::Arrow],
     selected_arrow: Option<usize>,
+    rects: &[crate::crop::Rect],
+    selected_rect: Option<usize>,
     toolbar_state: ToolbarState,
     toast_text: Option<&str>,
     verbose: bool,
@@ -629,6 +642,22 @@ fn render_image(
         );
     }
 
+    if !rects.is_empty() {
+        draw_rects_overlay(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale_factor,
+            offset_x,
+            offset_y,
+            scale,
+            dst_w,
+            dst_h,
+            rects,
+            selected_rect,
+        );
+    }
+
     if crop_active && let Some((x, y, w, h)) = crop_rect {
         let cx = offset_x + (x as f64 * scale).round() as i64;
         let cy = offset_y + (y as f64 * scale).round() as i64;
@@ -670,6 +699,7 @@ fn render_image(
         scale_factor,
         toast_text,
         true,
+        toolbar_state.arrow_active,
     );
 
     let present_start = Instant::now();
@@ -772,6 +802,104 @@ fn draw_arrows_overlay(
             0x4a90e2,
         );
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_rects_overlay(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    offset_x: i64,
+    offset_y: i64,
+    scale: f64,
+    dst_w: u32,
+    dst_h: u32,
+    rects: &[crate::crop::Rect],
+    selected: Option<usize>,
+) {
+    if width == 0 || height == 0 || !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    let clip_x0 = offset_x.max(0);
+    let clip_y0 = offset_y.max(0);
+    let clip_x1 = (offset_x + dst_w as i64).min(width as i64);
+    let clip_y1 = (offset_y + dst_h as i64).min(height as i64);
+    let color = crate::crop::RECT_COLOR;
+
+    for rect in rects {
+        let screen_rect = crate::crop::Rect {
+            x: offset_x as f64 + rect.x * scale,
+            y: offset_y as f64 + rect.y * scale,
+            width: rect.width * scale,
+            height: rect.height * scale,
+            thickness: rect.thickness * scale,
+        };
+        let thickness = (crate::crop::rect_thickness(rect) * scale).max(1.0);
+        crate::crop::rasterize_rect(&screen_rect, thickness, width, height, |x, y, cov| {
+            if cov <= 0.0 || x < clip_x0 || x >= clip_x1 || y < clip_y0 || y >= clip_y1 {
+                return;
+            }
+            let index = (y as u32 * width + x as u32) as usize;
+            blend_overlay_shape_pixel(buffer, index, color, cov);
+        });
+    }
+
+    let Some(rect) = selected.and_then(|index| rects.get(index)) else {
+        return;
+    };
+    let handle = (8.0 * scale_factor).round().clamp(6.0, 16.0) as i64;
+    let half = handle / 2;
+    let left = offset_x + (rect.x * scale).round() as i64;
+    let right = offset_x + ((rect.x + rect.width) * scale).round() as i64;
+    let top = offset_y + (rect.y * scale).round() as i64;
+    let bottom = offset_y + ((rect.y + rect.height) * scale).round() as i64;
+    let center_x = (left + right) / 2;
+    let center_y = (top + bottom) / 2;
+    let handles = [
+        (left, top),
+        (right, top),
+        (left, bottom),
+        (right, bottom),
+        (center_x, top),
+        (center_x, bottom),
+        (left, center_y),
+        (right, center_y),
+    ];
+    for (hx, hy) in handles {
+        draw_rect(
+            buffer,
+            width,
+            height,
+            hx - half,
+            hy - half,
+            handle as u32,
+            handle as u32,
+            0x4a90e2,
+        );
+    }
+}
+
+fn blend_overlay_shape_pixel(buffer: &mut [u32], index: usize, color: [u8; 3], cov: f32) {
+    let cov = cov.clamp(0.0, 1.0);
+    if cov <= 0.0 {
+        return;
+    }
+    let old = buffer[index];
+    let old_r = ((old >> 16) & 0xff) as f32;
+    let old_g = ((old >> 8) & 0xff) as f32;
+    let old_b = (old & 0xff) as f32;
+    let inv = 1.0 - cov;
+    let r = (color[0] as f32 * cov + old_r * inv)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    let g = (color[1] as f32 * cov + old_g * inv)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    let b = (color[2] as f32 * cov + old_b * inv)
+        .round()
+        .clamp(0.0, 255.0) as u32;
+    buffer[index] = (r << 16) | (g << 8) | b;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1009,6 +1137,90 @@ fn draw_toolbar(
             scale,
         );
     }
+
+    if state.arrow_active {
+        draw_sub_toolbar(buffer, width, height, scale_factor, state);
+    }
+}
+
+fn draw_sub_toolbar(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    state: ToolbarState,
+) {
+    let Some(layout) = toolbar::sub_layout(width, height, scale_factor) else {
+        return;
+    };
+    let Some(font) = INFO_FONT.as_ref() else {
+        return;
+    };
+
+    let ui_scale = scale_factor.clamp(1.0, 2.0);
+    let scale = PxScale::from((10.0 * ui_scale) as f32);
+    let scaled = font.as_scaled(scale);
+    let (panel_x, panel_y, panel_width, panel_height) = layout.panel;
+
+    draw_rect(
+        buffer,
+        width,
+        height,
+        panel_x,
+        panel_y,
+        panel_width,
+        panel_height,
+        0x181818,
+    );
+
+    for button in layout.buttons {
+        let (x, y, button_width, button_height) = button.rect;
+        let active = state.is_draw_tool_active(button.tool);
+        let hovered = state.sub_hovered == Some(button.tool);
+        let background = if active {
+            0x4a90e2
+        } else if hovered {
+            0x3c3c3c
+        } else {
+            0x242424
+        };
+        draw_rect(
+            buffer,
+            width,
+            height,
+            x,
+            y,
+            button_width,
+            button_height,
+            background,
+        );
+
+        draw_sub_toolbar_icon(
+            buffer,
+            width,
+            height,
+            button.tool,
+            x,
+            y,
+            button_width,
+            ui_scale,
+            0xe8e8e8,
+        );
+
+        let label_width = text_width(&scaled, button.label);
+        let text_x = x as f32 + (button_width as f32 - label_width) / 2.0;
+        let baseline = y as f32 + (22.0 * ui_scale) as f32 + scaled.ascent();
+        draw_text(
+            buffer,
+            width,
+            height,
+            text_x.round() as i64,
+            baseline.round() as i64,
+            button.label,
+            font,
+            scale,
+        );
+    }
 }
 
 /// One icon is a set of stroked paths and filled dots in a 16x16 design grid
@@ -1030,6 +1242,56 @@ fn draw_toolbar_icon(
     scale: f64,
     color: u32,
 ) {
+    let shapes = toolbar_icon(action);
+    draw_icon_shapes(
+        buffer,
+        width,
+        height,
+        &shapes,
+        button_x,
+        button_y,
+        button_width,
+        scale,
+        color,
+    );
+}
+
+fn draw_sub_toolbar_icon(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    tool: crate::toolbar::DrawTool,
+    button_x: i64,
+    button_y: i64,
+    button_width: u32,
+    scale: f64,
+    color: u32,
+) {
+    let shapes = draw_tool_icon(tool);
+    draw_icon_shapes(
+        buffer,
+        width,
+        height,
+        &shapes,
+        button_x,
+        button_y,
+        button_width,
+        scale,
+        color,
+    );
+}
+
+fn draw_icon_shapes(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    shapes: &[IconShape],
+    button_x: i64,
+    button_y: i64,
+    button_width: u32,
+    scale: f64,
+    color: u32,
+) {
     const ICON_SIZE: f32 = 16.0;
     const STROKE_WIDTH: f32 = 1.5;
 
@@ -1038,7 +1300,6 @@ fn draw_toolbar_icon(
     let origin_y = button_y as f32 + 2.0 * scale;
     let half_stroke = STROKE_WIDTH * 0.5;
     let pixel_size = 1.0 / scale;
-    let shapes = toolbar_icon(action);
 
     let x_start = (origin_x.floor() as i64 - 1).max(0);
     let y_start = (origin_y.floor() as i64 - 1).max(0);
@@ -1052,7 +1313,7 @@ fn draw_toolbar_icon(
             let sample_x = (px as f32 + 0.5 - origin_x) / scale;
             let sample_y = (py as f32 + 0.5 - origin_y) / scale;
             let mut coverage = 0.0f32;
-            for shape in &shapes {
+            for shape in shapes {
                 coverage = coverage.max(icon_coverage(
                     shape,
                     sample_x,
@@ -1069,6 +1330,26 @@ fn draw_toolbar_icon(
             }
         }
     }
+}
+
+fn draw_tool_icon(tool: crate::toolbar::DrawTool) -> Vec<IconShape> {
+    use crate::toolbar::DrawTool;
+
+    let mut shapes = Vec::new();
+    match tool {
+        DrawTool::Arrow => {
+            shapes.push(icon_path(&[(2.5, 13.5), (13.0, 3.0)], false));
+            shapes.push(icon_path(&[(13.0, 3.0), (8.5, 3.8)], false));
+            shapes.push(icon_path(&[(13.0, 3.0), (12.2, 7.5)], false));
+        }
+        DrawTool::Rectangle => {
+            shapes.push(icon_path(
+                &[(3.0, 4.0), (13.0, 4.0), (13.0, 12.0), (3.0, 12.0)],
+                true,
+            ));
+        }
+    }
+    shapes
 }
 
 /// Builds the icon geometry for `action` in a 16x16 grid.
@@ -1315,6 +1596,7 @@ fn draw_toast(
     scale_factor: f64,
     text: Option<&str>,
     above_toolbar: bool,
+    sub_toolbar_visible: bool,
 ) -> Option<(i64, i64, u32, u32)> {
     let text = text?;
     if text.is_empty() || width == 0 || height == 0 {
@@ -1344,7 +1626,13 @@ fn draw_toast(
 
     if above_toolbar && let Some(toolbar_layout) = toolbar::layout(width, height, scale_factor) {
         let (_, toolbar_y, _, _) = toolbar_layout.panel;
-        panel_y = panel_y.min(toolbar_y - gap - panel_height as i64);
+        let mut top = toolbar_y;
+        if sub_toolbar_visible
+            && let Some(sub_layout) = toolbar::sub_layout(width, height, scale_factor)
+        {
+            top = top.min(sub_layout.panel.1);
+        }
+        panel_y = panel_y.min(top - gap - panel_height as i64);
     }
     let panel_y = panel_y.max(0);
 
@@ -1516,8 +1804,10 @@ mod tests {
             1.0,
             ToolbarState {
                 hovered: Some(ToolbarAction::Delete),
+                sub_hovered: None,
                 crop_active: true,
                 arrow_active: false,
+                draw_tool: crate::toolbar::DrawTool::Arrow,
                 picker_active: false,
                 info_active: false,
             },
@@ -1562,6 +1852,7 @@ mod tests {
             1.0,
             Some("Copied #112233"),
             true,
+            false,
         )
         .expect("toast drawn");
         let toolbar = crate::toolbar::layout(width, height, 1.0).unwrap();
@@ -1584,8 +1875,8 @@ mod tests {
         use super::draw_toast;
 
         let mut buffer = vec![0x202020u32; 100 * 100];
-        assert!(draw_toast(&mut buffer, 100, 100, 1.0, None, false).is_none());
-        assert!(draw_toast(&mut buffer, 100, 100, 1.0, Some(""), false).is_none());
+        assert!(draw_toast(&mut buffer, 100, 100, 1.0, None, false, false).is_none());
+        assert!(draw_toast(&mut buffer, 100, 100, 1.0, Some(""), false, false).is_none());
         assert!(buffer.iter().all(|&pixel| pixel == 0x202020));
     }
 
@@ -1619,6 +1910,47 @@ mod tests {
         assert_eq!(at(60, 30), 0xff4040, "shaft");
         assert_eq!(at(30, 30), 0x4a90e2, "start handle");
         assert_eq!(at(110, 30), 0x4a90e2, "end handle");
+        assert_eq!(at(2, 2), 0, "outside image clip");
+    }
+
+    #[test]
+    fn rects_overlay_draws_outline_and_selected_handles() {
+        use super::draw_rects_overlay;
+
+        let (width, height) = (200u32, 120u32);
+        let mut buffer = vec![0u32; (width * height) as usize];
+        let rects = vec![crate::crop::Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 50.0,
+            height: 30.0,
+            thickness: 4.0,
+        }];
+        draw_rects_overlay(
+            &mut buffer,
+            width,
+            height,
+            1.0,
+            20,
+            10,
+            1.0,
+            100,
+            100,
+            &rects,
+            Some(0),
+        );
+
+        let at = |x: i64, y: i64| buffer[(y as u32 * width + x as u32) as usize];
+        // Rect spans (30, 30)..(80, 60) on screen with a 4px outline.
+        // Sample edges away from the 8px corner and midpoint handles.
+        assert_eq!(at(42, 30), 0xff4040, "top edge");
+        assert_eq!(at(42, 60), 0xff4040, "bottom edge");
+        assert_eq!(at(30, 38), 0xff4040, "left edge");
+        assert_eq!(at(80, 38), 0xff4040, "right edge");
+        assert_eq!(at(55, 45), 0, "interior stays transparent");
+        assert_eq!(at(30, 30), 0x4a90e2, "top-left handle");
+        assert_eq!(at(55, 30), 0x4a90e2, "top midpoint handle");
+        assert_eq!(at(80, 60), 0x4a90e2, "bottom-right handle");
         assert_eq!(at(2, 2), 0, "outside image clip");
     }
 

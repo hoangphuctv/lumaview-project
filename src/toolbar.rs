@@ -16,6 +16,14 @@ pub(crate) enum ToolbarAction {
     Delete,
 }
 
+/// Drawing tool selected inside annotation mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum DrawTool {
+    #[default]
+    Arrow,
+    Rectangle,
+}
+
 /// Fixed button order and labels. Short ASCII labels keep glyph coverage
 /// predictable with the bundled vector font.
 pub(crate) const BUTTONS: [(ToolbarAction, &str); 13] = [
@@ -34,12 +42,18 @@ pub(crate) const BUTTONS: [(ToolbarAction, &str); 13] = [
     (ToolbarAction::Delete, "Del"),
 ];
 
+/// Buttons of the sub-toolbar shown above the main toolbar while drawing.
+pub(crate) const SUB_BUTTONS: [(DrawTool, &str); 2] =
+    [(DrawTool::Arrow, "Arrow"), (DrawTool::Rectangle, "Rect")];
+
 /// Runtime state used only for painting the toolbar.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct ToolbarState {
     pub(crate) hovered: Option<ToolbarAction>,
+    pub(crate) sub_hovered: Option<DrawTool>,
     pub(crate) crop_active: bool,
     pub(crate) arrow_active: bool,
+    pub(crate) draw_tool: DrawTool,
     pub(crate) picker_active: bool,
     pub(crate) info_active: bool,
 }
@@ -53,6 +67,10 @@ impl ToolbarState {
             ToolbarAction::Info => self.info_active,
             _ => false,
         }
+    }
+
+    pub(crate) fn is_draw_tool_active(self, tool: DrawTool) -> bool {
+        self.arrow_active && self.draw_tool == tool
     }
 }
 
@@ -138,6 +156,72 @@ pub(crate) fn layout(width: u32, height: u32, scale_factor: f64) -> Option<Toolb
     })
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SubToolbarButton {
+    pub(crate) tool: DrawTool,
+    pub(crate) label: &'static str,
+    /// Physical pixel rectangle: (x, y, width, height).
+    pub(crate) rect: (i64, i64, u32, u32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SubToolbarLayout {
+    pub(crate) panel: (i64, i64, u32, u32),
+    pub(crate) buttons: [SubToolbarButton; 2],
+}
+
+impl SubToolbarLayout {
+    pub(crate) fn hit_test(&self, x: f64, y: f64) -> Option<DrawTool> {
+        self.buttons.iter().find_map(|button| {
+            let (bx, by, bw, bh) = button.rect;
+            let inside = x >= bx as f64
+                && x < (bx + bw as i64) as f64
+                && y >= by as f64
+                && y < (by + bh as i64) as f64;
+            inside.then_some(button.tool)
+        })
+    }
+}
+
+/// Builds the annotation sub-toolbar centered directly above the main toolbar.
+pub(crate) fn sub_layout(width: u32, height: u32, scale_factor: f64) -> Option<SubToolbarLayout> {
+    let main = layout(width, height, scale_factor)?;
+    let ui_scale = scale_factor.clamp(1.0, 2.0);
+    let gap_above_main = (6.0 * ui_scale).round() as i64;
+    let panel_padding = (8.0 * ui_scale).round() as i64;
+    let gap = (4.0 * ui_scale).round() as i64;
+    let panel_height = (44.0 * ui_scale).round() as i64;
+    let button_width = main.buttons[0].rect.2 as i64;
+    let button_height = main.buttons[0].rect.3 as i64;
+    let count = SUB_BUTTONS.len() as i64;
+    let panel_width = button_width * count + gap * (count - 1) + panel_padding * 2;
+    let panel_x = (width as i64 - panel_width) / 2;
+    let panel_y = main.panel.1 - gap_above_main - panel_height;
+    if panel_x < 0 || panel_y < 0 {
+        return None;
+    }
+
+    let mut buttons = [SubToolbarButton {
+        tool: DrawTool::Arrow,
+        label: "",
+        rect: (0, 0, 0, 0),
+    }; 2];
+    for (index, (tool, label)) in SUB_BUTTONS.iter().enumerate() {
+        let x = panel_x + panel_padding + index as i64 * (button_width + gap);
+        let y = panel_y + panel_padding / 2;
+        buttons[index] = SubToolbarButton {
+            tool: *tool,
+            label,
+            rect: (x, y, button_width as u32, button_height as u32),
+        };
+    }
+
+    Some(SubToolbarLayout {
+        panel: (panel_x, panel_y, panel_width as u32, panel_height as u32),
+        buttons,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +263,25 @@ mod tests {
         assert!(layout(260, 400, 1.0).is_none());
         assert!(layout(1024, 720, 2.0).is_some());
         assert!(layout(1024, 720, 0.0).is_some());
+    }
+
+    #[test]
+    fn sub_toolbar_is_centered_above_main_toolbar() {
+        let main = layout(1200, 800, 1.0).unwrap();
+        let sub = sub_layout(1200, 800, 1.0).expect("sub-toolbar should fit");
+        let (mx, my, mw, _) = main.panel;
+        let (sx, sy, sw, sh) = sub.panel;
+        assert_eq!(sx + sw as i64 / 2, mx + mw as i64 / 2, "same center");
+        assert!(sy + (sh as i64) < my, "sits above main toolbar");
+        assert_eq!(sub.buttons.len(), SUB_BUTTONS.len());
+        assert_eq!(sub.buttons[0].tool, DrawTool::Arrow);
+        assert_eq!(sub.buttons[1].tool, DrawTool::Rectangle);
+        for button in sub.buttons {
+            let (x, y, w, h) = button.rect;
+            let hit = sub.hit_test(x as f64 + w as f64 / 2.0, y as f64 + h as f64 / 2.0);
+            assert_eq!(hit, Some(button.tool));
+        }
+        assert_eq!(sub.hit_test(0.0, 0.0), None);
+        assert!(sub_layout(1200, 100, 1.0).is_none());
     }
 }

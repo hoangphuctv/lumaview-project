@@ -202,11 +202,16 @@ struct App {
     crop_rect: Option<(u32, u32, u32, u32)>,
     crop_drag: Option<crop::CropDrag>,
     arrow_active: bool,
+    draw_tool: toolbar::DrawTool,
     arrows: Vec<crop::Arrow>,
     selected_arrow: Option<usize>,
     arrow_drag: Option<crop::ArrowDrag>,
+    rects: Vec<crop::Rect>,
+    selected_rect: Option<usize>,
+    rect_drag: Option<crop::RectDrag>,
     triage_undo: Vec<triage::TrashedEntry>,
     toolbar_hover: Option<toolbar::ToolbarAction>,
+    sub_toolbar_hover: Option<toolbar::DrawTool>,
 }
 
 impl App {
@@ -277,11 +282,16 @@ impl App {
             crop_rect: None,
             crop_drag: None,
             arrow_active: false,
+            draw_tool: toolbar::DrawTool::Arrow,
             arrows: Vec::new(),
             selected_arrow: None,
             arrow_drag: None,
+            rects: Vec::new(),
+            selected_rect: None,
+            rect_drag: None,
             triage_undo: Vec::new(),
             toolbar_hover: None,
+            sub_toolbar_hover: None,
         }
     }
 
@@ -566,7 +576,7 @@ impl ApplicationHandler for App {
                 self.cursor_x = x;
                 self.cursor_y = y;
 
-                if self.arrow_drag.is_some() {
+                if self.arrow_drag.is_some() || self.rect_drag.is_some() {
                     self.update_arrow_drag();
                     if let Some(window) = self.window {
                         window.request_redraw();
@@ -604,6 +614,13 @@ impl ApplicationHandler for App {
                         && let Some(action) = self.toolbar_action_at(self.cursor_x, self.cursor_y)
                     {
                         self.trigger_toolbar_action(action);
+                        return;
+                    }
+
+                    if state == winit::event::ElementState::Pressed
+                        && let Some(tool) = self.sub_toolbar_action_at(self.cursor_x, self.cursor_y)
+                    {
+                        self.select_draw_tool(tool);
                         return;
                     }
 

@@ -6,9 +6,12 @@ use winit::{
 
 use crate::crop::{
     Arrow, ArrowDrag, ArrowDragMode, ArrowHandle, ArrowHit, CropDrag, CropDragMode, CropHandle,
-    CropHit, CropRatio, arrow_hit_at, centered_crop, clamp_arrow, constrain_arrow_move,
-    crop_from_drag, hit_test, moved_arrow, moved_crop, resized_arrow, resized_crop,
+    CropHit, CropRatio, Rect, RectDrag, RectDragMode, RectHandle, RectHit, arrow_hit_at,
+    centered_crop, clamp_arrow, clamp_rect, constrain_arrow_move, constrain_rect_move,
+    crop_from_drag, hit_test, moved_arrow, moved_crop, moved_rect, rect_hit_at, resized_arrow,
+    resized_crop, resized_rect,
 };
+use crate::toolbar::DrawTool;
 use crate::{App, debug_log};
 use winit::window::CursorIcon;
 
@@ -43,6 +46,27 @@ pub(crate) fn rendered_pixel_at_cursor(
     Some([pixel[0], pixel[1], pixel[2]])
 }
 
+fn arrow_cursor_icon(hit: Option<(usize, ArrowHit)>) -> Option<CursorIcon> {
+    match hit? {
+        (_, ArrowHit::Drag) => Some(CursorIcon::Move),
+        (_, ArrowHit::Start | ArrowHit::End) => Some(CursorIcon::Pointer),
+        (_, ArrowHit::None) => None,
+    }
+}
+
+fn rect_cursor_icon(hit: Option<(usize, RectHit)>) -> Option<CursorIcon> {
+    match hit? {
+        (_, RectHit::Move) => Some(CursorIcon::Move),
+        (_, RectHit::Resize(handle)) => Some(match handle {
+            RectHandle::TopLeft | RectHandle::BottomRight => CursorIcon::NwseResize,
+            RectHandle::TopRight | RectHandle::BottomLeft => CursorIcon::NeswResize,
+            RectHandle::Top | RectHandle::Bottom => CursorIcon::NsResize,
+            RectHandle::Left | RectHandle::Right => CursorIcon::EwResize,
+        }),
+        (_, RectHit::None) => None,
+    }
+}
+
 impl App {
     pub(crate) fn toolbar_action_at(
         &self,
@@ -59,13 +83,56 @@ impl App {
         layout.hit_test(logical_x * scale_factor, logical_y * scale_factor)
     }
 
+    pub(crate) fn sub_toolbar_action_at(&self, logical_x: f64, logical_y: f64) -> Option<DrawTool> {
+        if self.gallery_mode || !self.arrow_active {
+            return None;
+        }
+        let window = self.window?;
+        let size = window.inner_size();
+        let scale_factor = window.scale_factor();
+        let layout = crate::toolbar::sub_layout(size.width, size.height, scale_factor)?;
+        layout.hit_test(logical_x * scale_factor, logical_y * scale_factor)
+    }
+
     pub(crate) fn update_toolbar_hover(&mut self) {
         let hovered = self.toolbar_action_at(self.cursor_x, self.cursor_y);
-        if hovered == self.toolbar_hover {
+        let sub_hovered = self.sub_toolbar_action_at(self.cursor_x, self.cursor_y);
+        if hovered == self.toolbar_hover && sub_hovered == self.sub_toolbar_hover {
             return;
         }
         self.toolbar_hover = hovered;
+        self.sub_toolbar_hover = sub_hovered;
         if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    fn draw_tool_toast_text(&self) -> String {
+        match self.draw_tool {
+            DrawTool::Arrow => {
+                "Arrow: kéo để vẽ mũi tên, kéo để chỉnh, Delete xóa, Enter lưu, Esc hủy"
+                    .to_string()
+            }
+            DrawTool::Rectangle => {
+                "Rect: kéo để vẽ hình chữ nhật, kéo cạnh/góc để chỉnh, Delete xóa, Enter lưu, Esc hủy"
+                    .to_string()
+            }
+        }
+    }
+
+    pub(crate) fn select_draw_tool(&mut self, tool: DrawTool) {
+        if !self.arrow_active || self.draw_tool == tool {
+            return;
+        }
+        self.draw_tool = tool;
+        self.arrow_drag = None;
+        self.rect_drag = None;
+        self.selected_arrow = None;
+        self.selected_rect = None;
+        self.show_toast(self.draw_tool_toast_text());
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.set_cursor(CursorIcon::Crosshair);
             window.request_redraw();
         }
     }
@@ -395,8 +462,12 @@ impl App {
     pub(crate) fn cancel_arrow_state(&mut self) {
         self.arrow_active = false;
         self.arrow_drag = None;
+        self.rect_drag = None;
         self.arrows.clear();
+        self.rects.clear();
         self.selected_arrow = None;
+        self.selected_rect = None;
+        self.sub_toolbar_hover = None;
     }
 
     pub(crate) fn toggle_arrow(&mut self) {
@@ -405,6 +476,7 @@ impl App {
         }
         self.arrow_active = !self.arrow_active;
         self.arrow_drag = None;
+        self.rect_drag = None;
         if self.arrow_active {
             if self.crop_active {
                 self.toggle_crop();
@@ -413,14 +485,17 @@ impl App {
             self.picker_color = None;
             self.dragging = false;
             self.arrows.clear();
+            self.rects.clear();
             self.selected_arrow = None;
-            self.show_toast(
-                "Arrow: kéo để vẽ mũi tên, kéo để chỉnh, Delete xóa, Enter lưu, Esc hủy"
-                    .to_string(),
-            );
+            self.selected_rect = None;
+            self.sub_toolbar_hover = None;
+            self.show_toast(self.draw_tool_toast_text());
         } else {
             self.arrows.clear();
+            self.rects.clear();
             self.selected_arrow = None;
+            self.selected_rect = None;
+            self.sub_toolbar_hover = None;
             self.clear_toast();
         }
         self.update_window_title();
@@ -441,12 +516,54 @@ impl App {
         arrow_hit_at(&self.arrows, point, tolerance)
     }
 
+    fn rect_hit(&self) -> Option<(usize, RectHit)> {
+        let scale = self.render_scale(self.zoom)?;
+        let point = self.crop_image_point(self.cursor_x, self.cursor_y)?;
+        let tolerance = 8.0 / scale.max(0.001);
+        rect_hit_at(&self.rects, point, tolerance)
+    }
+
     fn clamped_image_point(&self, point: (f64, f64)) -> Option<(f64, f64)> {
         let (bounds_w, bounds_h) = self.crop_dimensions()?;
         Some((
             point.0.clamp(0.0, bounds_w.saturating_sub(1) as f64),
             point.1.clamp(0.0, bounds_h.saturating_sub(1) as f64),
         ))
+    }
+
+    fn begin_arrow_drag_from_hit(&mut self, index: usize, hit: ArrowHit, point: (f64, f64)) {
+        let mode = match hit {
+            ArrowHit::Drag => ArrowDragMode::Move,
+            ArrowHit::Start => ArrowDragMode::Resize(ArrowHandle::Start),
+            ArrowHit::End => ArrowDragMode::Resize(ArrowHandle::End),
+            ArrowHit::None => return,
+        };
+        self.selected_arrow = Some(index);
+        self.selected_rect = None;
+        self.rect_drag = None;
+        self.arrow_drag = Some(ArrowDrag {
+            mode,
+            index,
+            start_image: point,
+            start_arrow: self.arrows[index],
+        });
+    }
+
+    fn begin_rect_drag_from_hit(&mut self, index: usize, hit: RectHit, point: (f64, f64)) {
+        let mode = match hit {
+            RectHit::Move => RectDragMode::Move,
+            RectHit::Resize(handle) => RectDragMode::Resize(handle),
+            RectHit::None => return,
+        };
+        self.selected_rect = Some(index);
+        self.selected_arrow = None;
+        self.arrow_drag = None;
+        self.rect_drag = Some(RectDrag {
+            mode,
+            index,
+            start_image: point,
+            start_rect: self.rects[index],
+        });
     }
 
     pub(crate) fn start_arrow_drag(&mut self) {
@@ -460,45 +577,57 @@ impl App {
             return;
         };
 
-        match self.arrow_hit() {
-            Some((index, ArrowHit::Drag)) => {
-                self.selected_arrow = Some(index);
-                self.arrow_drag = Some(ArrowDrag {
-                    mode: ArrowDragMode::Move,
-                    index,
-                    start_image: point,
-                    start_arrow: self.arrows[index],
-                });
+        let arrow_hit = self.arrow_hit();
+        let rect_hit = self.rect_hit();
+        let prefer_rect = self.draw_tool == DrawTool::Rectangle;
+
+        let mut handled = false;
+        if prefer_rect {
+            if let Some((index, hit)) = rect_hit {
+                self.begin_rect_drag_from_hit(index, hit, point);
+                handled = true;
+            } else if let Some((index, hit)) = arrow_hit {
+                self.begin_arrow_drag_from_hit(index, hit, point);
+                handled = true;
             }
-            Some((index, ArrowHit::Start)) => {
-                self.selected_arrow = Some(index);
-                self.arrow_drag = Some(ArrowDrag {
-                    mode: ArrowDragMode::Resize(ArrowHandle::Start),
-                    index,
-                    start_image: point,
-                    start_arrow: self.arrows[index],
-                });
-            }
-            Some((index, ArrowHit::End)) => {
-                self.selected_arrow = Some(index);
-                self.arrow_drag = Some(ArrowDrag {
-                    mode: ArrowDragMode::Resize(ArrowHandle::End),
-                    index,
-                    start_image: point,
-                    start_arrow: self.arrows[index],
-                });
-            }
-            _ => {
-                let arrow = Arrow::new(clamped, clamped, bounds_w, bounds_h);
-                self.arrows.push(arrow);
-                let index = self.arrows.len() - 1;
-                self.selected_arrow = Some(index);
-                self.arrow_drag = Some(ArrowDrag {
-                    mode: ArrowDragMode::New,
-                    index,
-                    start_image: clamped,
-                    start_arrow: arrow,
-                });
+        } else if let Some((index, hit)) = arrow_hit {
+            self.begin_arrow_drag_from_hit(index, hit, point);
+            handled = true;
+        } else if let Some((index, hit)) = rect_hit {
+            self.begin_rect_drag_from_hit(index, hit, point);
+            handled = true;
+        }
+
+        if !handled {
+            match self.draw_tool {
+                DrawTool::Arrow => {
+                    let arrow = Arrow::new(clamped, clamped, bounds_w, bounds_h);
+                    self.arrows.push(arrow);
+                    let index = self.arrows.len() - 1;
+                    self.selected_arrow = Some(index);
+                    self.selected_rect = None;
+                    self.rect_drag = None;
+                    self.arrow_drag = Some(ArrowDrag {
+                        mode: ArrowDragMode::New,
+                        index,
+                        start_image: clamped,
+                        start_arrow: arrow,
+                    });
+                }
+                DrawTool::Rectangle => {
+                    let rect = Rect::new(clamped, clamped, bounds_w, bounds_h);
+                    self.rects.push(rect);
+                    let index = self.rects.len() - 1;
+                    self.selected_rect = Some(index);
+                    self.selected_arrow = None;
+                    self.arrow_drag = None;
+                    self.rect_drag = Some(RectDrag {
+                        mode: RectDragMode::New,
+                        index,
+                        start_image: clamped,
+                        start_rect: rect,
+                    });
+                }
             }
         }
 
@@ -509,6 +638,10 @@ impl App {
 
     pub(crate) fn update_arrow_drag(&mut self) {
         if !self.arrow_active {
+            return;
+        }
+        if self.rect_drag.is_some() {
+            self.update_rect_drag();
             return;
         }
         let Some(drag) = self.arrow_drag else {
@@ -543,8 +676,67 @@ impl App {
         }
     }
 
+    fn update_rect_drag(&mut self) {
+        if !self.arrow_active {
+            return;
+        }
+        let Some(drag) = self.rect_drag else {
+            return;
+        };
+        let Some(raw_point) = self.crop_image_point(self.cursor_x, self.cursor_y) else {
+            return;
+        };
+        let Some(point) = self.clamped_image_point(raw_point) else {
+            return;
+        };
+        let Some((bounds_w, bounds_h)) = self.crop_dimensions() else {
+            return;
+        };
+
+        let updated = match drag.mode {
+            RectDragMode::New => Rect::new(drag.start_image, point, bounds_w, bounds_h),
+            RectDragMode::Resize(handle) => {
+                resized_rect(&drag.start_rect, handle, point, bounds_w, bounds_h)
+            }
+            RectDragMode::Move => {
+                let (dx, dy) = constrain_rect_move(
+                    &drag.start_rect,
+                    raw_point.0 - drag.start_image.0,
+                    raw_point.1 - drag.start_image.1,
+                    bounds_w,
+                    bounds_h,
+                );
+                moved_rect(&drag.start_rect, dx, dy)
+            }
+        };
+        if let Some(rect) = self.rects.get_mut(drag.index) {
+            *rect = clamp_rect(&updated, bounds_w, bounds_h);
+        }
+    }
+
     pub(crate) fn finish_arrow_drag(&mut self) {
         self.update_arrow_drag();
+        if let Some(drag) = self.rect_drag.take() {
+            if let Some(rect) = self.rects.get(drag.index) {
+                let scale = self.render_scale(self.zoom).unwrap_or(1.0).max(0.001);
+                let min_size = 4.0 / scale;
+                if drag.mode == RectDragMode::New
+                    && (rect.width < min_size || rect.height < min_size)
+                {
+                    self.rects.remove(drag.index);
+                    self.selected_rect = None;
+                } else {
+                    self.selected_rect = Some(drag.index);
+                }
+            } else {
+                self.selected_rect = None;
+            }
+            if let Some(window) = self.window {
+                window.request_redraw();
+            }
+            self.update_arrow_cursor_icon();
+            return;
+        }
         let Some(drag) = self.arrow_drag.take() else {
             return;
         };
@@ -571,24 +763,51 @@ impl App {
         let Some(window) = self.window else {
             return;
         };
-        let icon = match self.arrow_hit() {
-            Some((_, ArrowHit::Drag)) => CursorIcon::Move,
-            Some((_, ArrowHit::Start | ArrowHit::End)) => CursorIcon::Pointer,
-            _ => CursorIcon::Crosshair,
+        if self
+            .toolbar_action_at(self.cursor_x, self.cursor_y)
+            .is_some()
+            || self
+                .sub_toolbar_action_at(self.cursor_x, self.cursor_y)
+                .is_some()
+        {
+            window.set_cursor(CursorIcon::Pointer);
+            return;
+        }
+        let arrow_hit = self.arrow_hit();
+        let rect_hit = self.rect_hit();
+        let icon = match self.draw_tool {
+            DrawTool::Arrow => arrow_cursor_icon(arrow_hit)
+                .or_else(|| rect_cursor_icon(rect_hit))
+                .unwrap_or(CursorIcon::Crosshair),
+            DrawTool::Rectangle => rect_cursor_icon(rect_hit)
+                .or_else(|| arrow_cursor_icon(arrow_hit))
+                .unwrap_or(CursorIcon::Crosshair),
         };
         window.set_cursor(icon);
     }
 
     pub(crate) fn delete_selected_arrow(&mut self) {
-        let Some(index) = self.selected_arrow.take() else {
-            self.show_toast("Arrow: chưa chọn mũi tên nào".to_string());
+        if self.selected_arrow.is_none() && self.selected_rect.is_none() {
+            let toast = match self.draw_tool {
+                DrawTool::Arrow => "Arrow: chưa chọn mũi tên nào".to_string(),
+                DrawTool::Rectangle => "Rect: chưa chọn hình chữ nhật nào".to_string(),
+            };
+            self.show_toast(toast);
             self.update_window_title();
             return;
-        };
-        if index < self.arrows.len() {
+        }
+        if let Some(index) = self.selected_arrow.take()
+            && index < self.arrows.len()
+        {
             self.arrows.remove(index);
         }
+        if let Some(index) = self.selected_rect.take()
+            && index < self.rects.len()
+        {
+            self.rects.remove(index);
+        }
         self.arrow_drag = None;
+        self.rect_drag = None;
         if let Some(window) = self.window {
             window.request_redraw();
         }
@@ -596,8 +815,26 @@ impl App {
 
     pub(crate) fn undo_arrow(&mut self) {
         self.arrow_drag = None;
-        if self.arrows.pop().is_some() {
+        self.rect_drag = None;
+        let removed = match self.draw_tool {
+            DrawTool::Arrow => {
+                if self.arrows.pop().is_some() {
+                    true
+                } else {
+                    self.rects.pop().is_some()
+                }
+            }
+            DrawTool::Rectangle => {
+                if self.rects.pop().is_some() {
+                    true
+                } else {
+                    self.arrows.pop().is_some()
+                }
+            }
+        };
+        if removed {
             self.selected_arrow = None;
+            self.selected_rect = None;
             if let Some(window) = self.window {
                 window.request_redraw();
             }
@@ -936,6 +1173,57 @@ mod tests {
         assert!(!app.arrow_active);
         assert!(app.arrows.is_empty());
         assert!(app.selected_arrow.is_none());
+    }
+
+    #[test]
+    fn drawing_tool_switches_and_keeps_shapes() {
+        use crate::App;
+        use crate::crop::{Rect, RectDragMode};
+        use crate::toolbar::DrawTool;
+        use std::sync::Arc;
+
+        let mut app = App::new();
+        app.image = Some(Arc::new(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::new(160, 100),
+        )));
+        app.toggle_arrow();
+        assert_eq!(app.draw_tool, DrawTool::Arrow);
+        app.arrows.push(crate::crop::Arrow::new(
+            (10.0, 10.0),
+            (50.0, 10.0),
+            160,
+            100,
+        ));
+
+        app.select_draw_tool(DrawTool::Rectangle);
+        assert_eq!(app.draw_tool, DrawTool::Rectangle);
+        assert_eq!(app.arrows.len(), 1, "switching keeps existing shapes");
+        app.rects
+            .push(Rect::new((20.0, 20.0), (80.0, 60.0), 160, 100));
+        app.selected_rect = Some(0);
+        app.rect_drag = Some(crate::crop::RectDrag {
+            mode: RectDragMode::Move,
+            index: 0,
+            start_image: (20.0, 20.0),
+            start_rect: app.rects[0],
+        });
+
+        app.select_draw_tool(DrawTool::Arrow);
+        assert_eq!(app.draw_tool, DrawTool::Arrow);
+        assert_eq!(app.rects.len(), 1, "switching back keeps rectangles");
+        assert!(app.selected_rect.is_none());
+        assert!(app.rect_drag.is_none());
+
+        app.undo_arrow();
+        assert!(app.arrows.is_empty(), "undo removes arrow under arrow tool");
+        assert_eq!(app.rects.len(), 1);
+
+        app.select_draw_tool(DrawTool::Rectangle);
+        app.undo_arrow();
+        assert!(
+            app.rects.is_empty(),
+            "undo removes rectangle under rect tool"
+        );
     }
 
     #[test]
