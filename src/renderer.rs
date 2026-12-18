@@ -305,6 +305,71 @@ fn draw_rect(
     }
 }
 
+/// Background Chrome paints behind a loaded image; transparent pixels show this.
+const IMAGE_BACKGROUND: u32 = 0xe6e6e6;
+
+fn blend_over(dest: u32, rgba: &[u8]) -> u32 {
+    let alpha = rgba[3] as u32;
+    if alpha == 0 {
+        return dest;
+    }
+    let r = rgba[0] as u32;
+    let g = rgba[1] as u32;
+    let b = rgba[2] as u32;
+    if alpha == 255 {
+        return (r << 16) | (g << 8) | b;
+    }
+
+    let inv = 255 - alpha;
+    let old_r = (dest >> 16) & 0xff;
+    let old_g = (dest >> 8) & 0xff;
+    let old_b = dest & 0xff;
+    let out_r = (r * alpha + old_r * inv + 127) / 255;
+    let out_g = (g * alpha + old_g * inv + 127) / 255;
+    let out_b = (b * alpha + old_b * inv + 127) / 255;
+    (out_r << 16) | (out_g << 8) | out_b
+}
+
+/// `image::resize` assumes premultiplied alpha, while decoded RGBA is straight.
+fn resize_rgba(
+    image: &RgbaImage,
+    width: u32,
+    height: u32,
+    filter: image::imageops::FilterType,
+) -> RgbaImage {
+    if image.width() == width && image.height() == height {
+        return image.clone();
+    }
+    if image.pixels().all(|pixel| pixel.0[3] == 255) {
+        return image::imageops::resize(image, width, height, filter);
+    }
+
+    let mut premultiplied = image.clone();
+    for pixel in premultiplied.pixels_mut() {
+        let alpha = pixel.0[3] as u32;
+        if alpha == 0 {
+            pixel.0[..3].fill(0);
+        } else if alpha != 255 {
+            for channel in &mut pixel.0[..3] {
+                *channel = ((*channel as u32 * alpha + 127) / 255) as u8;
+            }
+        }
+    }
+
+    let mut resized = image::imageops::resize(&premultiplied, width, height, filter);
+    for pixel in resized.pixels_mut() {
+        let alpha = pixel.0[3] as u32;
+        if alpha == 0 {
+            pixel.0[..3].fill(0);
+        } else if alpha != 255 {
+            for channel in &mut pixel.0[..3] {
+                *channel = ((*channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+    resized
+}
+
 fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: i64, y: i64) {
     let image_width = image.width();
     let image_height = image.height();
@@ -323,30 +388,13 @@ fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: 
             }
 
             let src = ((sy * image_width + sx) * 4) as usize;
-            let alpha = raw[src + 3] as u32;
-            if alpha == 0 {
+            let pixel = &raw[src..src + 4];
+            if pixel[3] == 0 {
                 continue;
             }
 
-            let r = raw[src] as u32;
-            let g = raw[src + 1] as u32;
-            let b = raw[src + 2] as u32;
-
             let index = (dy as u32 * width + dx as u32) as usize;
-            if alpha == 255 {
-                buffer[index] = (r << 16) | (g << 8) | b;
-            } else {
-                let old = buffer[index];
-                let old_r = (old >> 16) & 0xff;
-                let old_g = (old >> 8) & 0xff;
-                let old_b = old & 0xff;
-                let inv = 255 - alpha;
-
-                let out_r = (r * alpha + old_r * inv) / 255;
-                let out_g = (g * alpha + old_g * inv) / 255;
-                let out_b = (b * alpha + old_b * inv) / 255;
-                buffer[index] = (out_r << 16) | (out_g << 8) | out_b;
-            }
+            buffer[index] = blend_over(buffer[index], pixel);
         }
     }
 }
@@ -439,6 +487,19 @@ fn render_image(
     let offset_y =
         ((size.height as f64 - dst_h as f64) / 2.0 + pan_y * scale_factor).round() as i64;
 
+    // Transparent pixels composite over the same light backdrop Chrome uses
+    // for a loaded image, instead of leaking hidden RGB values.
+    draw_rect(
+        &mut buffer,
+        size.width,
+        size.height,
+        offset_x,
+        offset_y,
+        dst_w,
+        dst_h,
+        IMAGE_BACKGROUND,
+    );
+
     if verbose {
         debug_log(format!(
             "[DEBUG] render: {}x{} -> {}x{}, dpi={:.2}, zoom={:.2}, filter={:?}, offset=({}, {})",
@@ -477,8 +538,7 @@ fn render_image(
                 let pixel = &raw[src_index..src_index + 4];
 
                 let index = (dest_y as u32 * size.width + dest_x as u32) as usize;
-                buffer[index] =
-                    ((pixel[0] as u32) << 16) | ((pixel[1] as u32) << 8) | pixel[2] as u32;
+                buffer[index] = blend_over(buffer[index], pixel);
             }
         }
 
@@ -499,11 +559,7 @@ fn render_image(
             && render_scaled.is_some();
 
         if !cache_valid {
-            *render_scaled = if dst_w == src_w && dst_h == src_h {
-                Some(image.clone())
-            } else {
-                Some(image::imageops::resize(image, dst_w, dst_h, filter))
-            };
+            *render_scaled = Some(resize_rgba(image, dst_w, dst_h, filter));
             *render_scaled_size = Some(cache_key);
             *render_scaled_filter = Some(filter);
         }
@@ -535,7 +591,7 @@ fn render_image(
                     .iter_mut()
                     .zip(resized_raw[row_start..row_end].as_chunks::<4>().0)
                 {
-                    *pixel = ((rgba[0] as u32) << 16) | ((rgba[1] as u32) << 8) | rgba[2] as u32;
+                    *pixel = blend_over(*pixel, rgba);
                 }
             }
         }
@@ -1564,6 +1620,48 @@ mod tests {
         assert_eq!(at(30, 30), 0x4a90e2, "start handle");
         assert_eq!(at(110, 30), 0x4a90e2, "end handle");
         assert_eq!(at(2, 2), 0, "outside image clip");
+    }
+
+    #[test]
+    fn transparent_pixels_show_chrome_background() {
+        use super::{IMAGE_BACKGROUND, blend_over};
+
+        assert_eq!(
+            blend_over(IMAGE_BACKGROUND, &[255, 0, 0, 0]),
+            IMAGE_BACKGROUND,
+            "fully transparent pixels must not leak their hidden RGB"
+        );
+        assert_eq!(
+            blend_over(IMAGE_BACKGROUND, &[0, 0, 255, 255]),
+            0x0000ff,
+            "opaque pixels replace the backdrop"
+        );
+        assert_eq!(
+            blend_over(IMAGE_BACKGROUND, &[255, 255, 255, 128]),
+            0xf3f3f3,
+            "semi-transparent pixels blend over the backdrop"
+        );
+    }
+
+    #[test]
+    fn resizing_rgba_does_not_bleed_transparent_color() {
+        use super::resize_rgba;
+        use image::{Rgba, RgbaImage};
+
+        let image = RgbaImage::from_fn(2, 1, |x, _| {
+            if x == 0 {
+                Rgba([255, 0, 0, 0])
+            } else {
+                Rgba([0, 0, 255, 255])
+            }
+        });
+        let resized = resize_rgba(&image, 1, 1, image::imageops::FilterType::Triangle);
+        let [r, g, b, a] = resized.get_pixel(0, 0).0;
+
+        assert!((1..255).contains(&a), "alpha should be interpolated");
+        assert_eq!(r, 0, "hidden red from transparent pixels must not bleed");
+        assert_eq!(g, 0);
+        assert!(b > 200, "opaque blue should dominate the result");
     }
 
     #[test]
