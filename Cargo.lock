@@ -962,6 +962,7 @@ dependencies = [
  "dirs",
  "image",
  "kamadak-exif",
+ "objc2 0.6.5",
  "once_cell",
  "ring",
  "serde",
