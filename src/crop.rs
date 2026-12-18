@@ -18,6 +18,74 @@ pub(crate) enum CropHit {
     Resize(CropHandle),
 }
 
+pub(crate) const ARROW_COLOR: [u8; 3] = [255, 64, 64];
+const ARROW_HEAD_ANGLE: f64 = std::f64::consts::FRAC_PI_6;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrowHandle {
+    Start,
+    End,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Arrow {
+    pub start: (f64, f64),
+    pub end: (f64, f64),
+    pub head_length: f64,
+    pub head_angle: f64,
+}
+
+impl Arrow {
+    pub(crate) fn new(
+        start: (f64, f64),
+        end: (f64, f64),
+        image_width: u32,
+        image_height: u32,
+    ) -> Self {
+        let min_dim = image_width.min(image_height).max(1) as f64;
+        let head_length = (min_dim * 0.035).clamp(10.0, 72.0);
+        Self {
+            start,
+            end,
+            head_length,
+            head_angle: ARROW_HEAD_ANGLE,
+        }
+    }
+
+    pub(crate) fn length(&self) -> f64 {
+        let dx = self.end.0 - self.start.0;
+        let dy = self.end.1 - self.start.1;
+        (dx * dx + dy * dy).sqrt()
+    }
+}
+
+pub(crate) fn arrow_thickness(arrow: &Arrow) -> f64 {
+    (arrow.head_length * 0.18).clamp(1.5, 12.0)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrowHit {
+    None,
+    Start,
+    End,
+    Drag,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ArrowDragMode {
+    New,
+    Move,
+    Resize(ArrowHandle),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct ArrowDrag {
+    pub mode: ArrowDragMode,
+    pub index: usize,
+    pub start_image: (f64, f64),
+    pub start_arrow: Arrow,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CropDragMode {
     New,
@@ -408,6 +476,257 @@ fn from_edges(
     (x, y, w, h)
 }
 
+/// Computes arrow head points given start and end points.
+pub(crate) fn arrow_head_points(
+    start: (f64, f64),
+    end: (f64, f64),
+    head_length: f64,
+    head_angle: f64,
+) -> [(f64, f64); 2] {
+    let dx = end.0 - start.0;
+    let dy = end.1 - start.1;
+    let length = (dx * dx + dy * dy).sqrt();
+    if length == 0.0 {
+        return [end, end];
+    }
+    let ux = dx / length;
+    let uy = dy / length;
+    let cos_a = head_angle.cos();
+    let sin_a = head_angle.sin();
+
+    // Left wing point
+    let lx = end.0 - head_length * (ux * cos_a - uy * sin_a);
+    let ly = end.1 - head_length * (uy * cos_a + ux * sin_a);
+    // Right wing point
+    let rx = end.0 - head_length * (ux * cos_a + uy * sin_a);
+    let ry = end.1 - head_length * (uy * cos_a - ux * sin_a);
+
+    [(lx, ly), (rx, ry)]
+}
+
+/// Hit-tests an arrow against a point in image coordinates.
+pub(crate) fn arrow_hit(arrow: &Arrow, point: (f64, f64), tolerance: f64) -> ArrowHit {
+    let (ax, ay) = arrow.start;
+    let (bx, by) = arrow.end;
+    let (px, py) = point;
+
+    // Distance from point to line segment
+    let abx = bx - ax;
+    let aby = by - ay;
+    let apx = px - ax;
+    let apy = py - ay;
+    let ab_len_sq = abx * abx + aby * aby;
+
+    if ab_len_sq == 0.0 {
+        let dist = ((px - ax).powi(2) + (py - ay).powi(2)).sqrt();
+        if dist <= tolerance {
+            return ArrowHit::Drag;
+        }
+        return ArrowHit::None;
+    }
+
+    let t = (apx * abx + apy * aby) / ab_len_sq;
+    let t = t.clamp(0.0, 1.0);
+    let closest_x = ax + t * abx;
+    let closest_y = ay + t * aby;
+    let dist = ((px - closest_x).powi(2) + (py - closest_y).powi(2)).sqrt();
+
+    if dist <= tolerance {
+        // Check if close to start or end
+        let dist_start = ((px - ax).powi(2) + (py - ay).powi(2)).sqrt();
+        let dist_end = ((px - bx).powi(2) + (py - by).powi(2)).sqrt();
+        if dist_start <= tolerance {
+            return ArrowHit::Start;
+        }
+        if dist_end <= tolerance {
+            return ArrowHit::End;
+        }
+        return ArrowHit::Drag;
+    }
+
+    ArrowHit::None
+}
+
+/// Clamps an arrow's endpoints to image bounds.
+pub(crate) fn clamp_arrow(arrow: &Arrow, bounds_w: u32, bounds_h: u32) -> Arrow {
+    let max_x = bounds_w.saturating_sub(1) as f64;
+    let max_y = bounds_h.saturating_sub(1) as f64;
+    Arrow {
+        start: (
+            arrow.start.0.clamp(0.0, max_x),
+            arrow.start.1.clamp(0.0, max_y),
+        ),
+        end: (arrow.end.0.clamp(0.0, max_x), arrow.end.1.clamp(0.0, max_y)),
+        ..*arrow
+    }
+}
+
+/// Moves an arrow by a delta in image coordinates.
+pub(crate) fn moved_arrow(arrow: &Arrow, dx: f64, dy: f64) -> Arrow {
+    Arrow {
+        start: (arrow.start.0 + dx, arrow.start.1 + dy),
+        end: (arrow.end.0 + dx, arrow.end.1 + dy),
+        ..*arrow
+    }
+}
+
+/// Clamps a move delta so the whole arrow stays inside the image without
+/// shortening it at the borders.
+pub(crate) fn constrain_arrow_move(
+    arrow: &Arrow,
+    dx: f64,
+    dy: f64,
+    bounds_w: u32,
+    bounds_h: u32,
+) -> (f64, f64) {
+    let max_x = bounds_w.saturating_sub(1) as f64;
+    let max_y = bounds_h.saturating_sub(1) as f64;
+    let min_x = arrow.start.0.min(arrow.end.0);
+    let max_end_x = arrow.start.0.max(arrow.end.0);
+    let min_y = arrow.start.1.min(arrow.end.1);
+    let max_end_y = arrow.start.1.max(arrow.end.1);
+
+    let low_dx = -min_x;
+    let high_dx = (max_x - max_end_x).max(low_dx);
+    let low_dy = -min_y;
+    let high_dy = (max_y - max_end_y).max(low_dy);
+    (dx.clamp(low_dx, high_dx), dy.clamp(low_dy, high_dy))
+}
+
+/// Resizes an arrow by moving one endpoint.
+pub(crate) fn resized_arrow(arrow: &Arrow, handle: ArrowHandle, new_point: (f64, f64)) -> Arrow {
+    match handle {
+        ArrowHandle::Start => Arrow {
+            start: new_point,
+            ..*arrow
+        },
+        ArrowHandle::End => Arrow {
+            end: new_point,
+            ..*arrow
+        },
+    }
+}
+
+/// Finds the topmost arrow under a point in image coordinates.
+pub(crate) fn arrow_hit_at(
+    arrows: &[Arrow],
+    point: (f64, f64),
+    tolerance: f64,
+) -> Option<(usize, ArrowHit)> {
+    arrows.iter().enumerate().rev().find_map(|(index, arrow)| {
+        let hit = arrow_hit(arrow, point, tolerance + arrow_thickness(arrow) / 2.0);
+        (hit != ArrowHit::None).then_some((index, hit))
+    })
+}
+
+/// Fills a convex polygon using pixel-center scanline sampling.
+pub(crate) fn fill_convex_polygon<F: FnMut(i64, i64)>(
+    points: &[(f64, f64)],
+    bounds_w: u32,
+    bounds_h: u32,
+    mut put: F,
+) {
+    if points.len() < 3
+        || bounds_w == 0
+        || bounds_h == 0
+        || points
+            .iter()
+            .any(|&(x, y)| !x.is_finite() || !y.is_finite())
+    {
+        return;
+    }
+
+    let min_y = points
+        .iter()
+        .map(|point| point.1)
+        .fold(f64::INFINITY, f64::min);
+    let max_y = points
+        .iter()
+        .map(|point| point.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let first_y = min_y.floor().max(0.0) as i64;
+    let last_y = max_y.ceil().min(bounds_h as f64) as i64;
+    if first_y >= last_y {
+        return;
+    }
+
+    let mut intersections = [0.0_f64; 8];
+    for py in first_y..last_y {
+        let sample_y = py as f64 + 0.5;
+        let mut count = 0usize;
+        for index in 0..points.len() {
+            let (x1, y1) = points[index];
+            let (x2, y2) = points[(index + 1) % points.len()];
+            let crosses = (y1 <= sample_y && y2 > sample_y) || (y2 <= sample_y && y1 > sample_y);
+            if !crosses {
+                continue;
+            }
+            let x = x1 + (sample_y - y1) * (x2 - x1) / (y2 - y1);
+            if count < intersections.len() {
+                intersections[count] = x;
+                count += 1;
+            }
+        }
+        if count < 2 {
+            continue;
+        }
+        intersections[..count]
+            .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        for pair in intersections[..count].chunks_exact(2) {
+            let start_x = ((pair[0] - 0.5).ceil() as i64).max(0);
+            let end_x = ((pair[1] - 0.5).floor() as i64).min(bounds_w as i64 - 1);
+            for px in start_x..=end_x {
+                put(px, py);
+            }
+        }
+    }
+}
+
+/// Rasterizes an arrow as a filled shaft and arrowhead. Coordinates are in the
+/// same space as `arrow`; `put` receives clipped pixel coordinates.
+pub(crate) fn rasterize_arrow<F: FnMut(i64, i64)>(
+    arrow: &Arrow,
+    thickness: f64,
+    bounds_w: u32,
+    bounds_h: u32,
+    mut put: F,
+) {
+    if !thickness.is_finite() || thickness <= 0.0 {
+        return;
+    }
+    let length = arrow.length();
+    if !length.is_finite() || length <= f64::EPSILON {
+        return;
+    }
+
+    let ux = (arrow.end.0 - arrow.start.0) / length;
+    let uy = (arrow.end.1 - arrow.start.1) / length;
+    let half = thickness * 0.5;
+    let px = -uy * half;
+    let py = ux * half;
+    let base_distance = (arrow.head_length * arrow.head_angle.cos()).max(0.0);
+
+    if base_distance < length {
+        let base_x = arrow.end.0 - ux * base_distance;
+        let base_y = arrow.end.1 - uy * base_distance;
+        let shaft = [
+            (arrow.start.0 + px, arrow.start.1 + py),
+            (arrow.start.0 - px, arrow.start.1 - py),
+            (base_x - px, base_y - py),
+            (base_x + px, base_y + py),
+        ];
+        fill_convex_polygon(&shaft, bounds_w, bounds_h, &mut put);
+    }
+
+    let [left, right] = arrow_head_points(
+        arrow.start,
+        arrow.end,
+        arrow.head_length.max(0.0),
+        arrow.head_angle,
+    );
+    fill_convex_polygon(&[arrow.end, left, right], bounds_w, bounds_h, put);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -533,5 +852,66 @@ mod tests {
             CropRatio::SixteenNine,
         );
         assert!((w as f64 / h as f64 - 16.0 / 9.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn arrow_head_points_sit_behind_the_tip() {
+        let [left, right] =
+            arrow_head_points((0.0, 0.0), (100.0, 0.0), 20.0, std::f64::consts::FRAC_PI_6);
+        assert!((left.0 - (100.0 - 20.0 * 3.0_f64.sqrt() / 2.0)).abs() < 0.001);
+        assert!((right.0 - left.0).abs() < 0.001);
+        assert!((left.1 + 10.0).abs() < 0.001);
+        assert!((right.1 - 10.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn arrow_hit_detects_handles_and_body() {
+        let arrow = Arrow::new((10.0, 10.0), (110.0, 10.0), 400, 400);
+        assert_eq!(arrow_hit(&arrow, (10.0, 10.0), 8.0), ArrowHit::Start);
+        assert_eq!(arrow_hit(&arrow, (110.0, 10.0), 8.0), ArrowHit::End);
+        assert_eq!(arrow_hit(&arrow, (60.0, 12.0), 8.0), ArrowHit::Drag);
+        assert_eq!(arrow_hit(&arrow, (60.0, 60.0), 8.0), ArrowHit::None);
+        assert_eq!(
+            arrow_hit_at(&[arrow], (60.0, 12.0), 8.0),
+            Some((0, ArrowHit::Drag))
+        );
+    }
+
+    #[test]
+    fn arrow_editing_respects_image_bounds() {
+        let arrow = Arrow::new((10.0, 20.0), (60.0, 20.0), 100, 100);
+        let clamped = clamp_arrow(
+            &Arrow {
+                start: (-5.0, 120.0),
+                end: (200.0, -3.0),
+                ..arrow
+            },
+            100,
+            100,
+        );
+        assert_eq!(clamped.start, (0.0, 99.0));
+        assert_eq!(clamped.end, (99.0, 0.0));
+
+        let (dx, dy) = constrain_arrow_move(&arrow, 1000.0, 1000.0, 100, 100);
+        assert_eq!((dx, dy), (39.0, 79.0));
+        let moved = moved_arrow(&arrow, dx, dy);
+        assert_eq!(moved.end, (99.0, 99.0));
+
+        let resized = resized_arrow(&arrow, ArrowHandle::Start, (5.0, 5.0));
+        assert_eq!(resized.start, (5.0, 5.0));
+        assert_eq!(resized.end, arrow.end);
+    }
+
+    #[test]
+    fn rasterize_arrow_covers_shaft_and_head() {
+        let arrow = Arrow::new((10.0, 50.0), (90.0, 50.0), 100, 100);
+        let mut pixels = vec![false; 100 * 100];
+        rasterize_arrow(&arrow, 4.0, 100, 100, |x, y| {
+            pixels[y as usize * 100 + x as usize] = true;
+        });
+        assert!(pixels[50 * 100 + 20], "shaft pixel");
+        assert!(pixels[50 * 100 + 88], "arrowhead pixel");
+        assert!(!pixels[50 * 100 + 98], "nothing past the tip");
+        assert!(!pixels[10 * 100 + 20], "outside arrow");
     }
 }

@@ -5,8 +5,9 @@ use winit::{
 };
 
 use crate::crop::{
-    CropDrag, CropDragMode, CropHandle, CropHit, CropRatio, centered_crop, crop_from_drag,
-    hit_test, moved_crop, resized_crop,
+    Arrow, ArrowDrag, ArrowDragMode, ArrowHandle, ArrowHit, CropDrag, CropDragMode, CropHandle,
+    CropHit, CropRatio, arrow_hit_at, centered_crop, clamp_arrow, constrain_arrow_move,
+    crop_from_drag, hit_test, moved_arrow, moved_crop, resized_arrow, resized_crop,
 };
 use crate::{App, debug_log};
 use winit::window::CursorIcon;
@@ -100,16 +101,17 @@ impl App {
             }
             ToolbarAction::Fit => self.reset_view(),
             ToolbarAction::RotateLeft => {
-                if !self.crop_active {
+                if !self.crop_active && !self.arrow_active {
                     self.rotate(-90);
                 }
             }
             ToolbarAction::RotateRight => {
-                if !self.crop_active {
+                if !self.crop_active && !self.arrow_active {
                     self.rotate(90);
                 }
             }
             ToolbarAction::Crop => self.toggle_crop(),
+            ToolbarAction::Arrow => self.toggle_arrow(),
             ToolbarAction::Picker => self.toggle_picker(),
             ToolbarAction::Info => {
                 self.show_info = !self.show_info;
@@ -120,7 +122,7 @@ impl App {
             }
             ToolbarAction::Gallery => self.toggle_gallery(),
             ToolbarAction::Delete => {
-                if !self.crop_active {
+                if !self.crop_active && !self.arrow_active {
                     self.delete_current_image();
                 }
             }
@@ -148,9 +150,13 @@ impl App {
     }
 
     pub(crate) fn toggle_crop(&mut self) {
+        if !self.crop_active && self.image.is_none() {
+            return;
+        }
         self.crop_active = !self.crop_active;
         self.crop_drag = None;
         if self.crop_active {
+            self.cancel_arrow_state();
             self.picker_active = false;
             self.crop_rect = self
                 .crop_dimensions()
@@ -174,6 +180,9 @@ impl App {
     }
 
     pub(crate) fn choose_crop_ratio(&mut self, ratio: CropRatio) {
+        if self.arrow_active {
+            return;
+        }
         if !self.crop_active {
             if self.image.is_none() {
                 return;
@@ -207,6 +216,10 @@ impl App {
         self.picker_active = !self.picker_active;
         self.picker_color = None;
         if self.picker_active {
+            if self.crop_active {
+                self.toggle_crop();
+            }
+            self.cancel_arrow_state();
             self.update_picker_sample();
             if self.picker_color.is_none() {
                 self.show_toast("Picker: move cursor over image".to_string());
@@ -379,6 +392,218 @@ impl App {
         window.set_cursor(icon);
     }
 
+    pub(crate) fn cancel_arrow_state(&mut self) {
+        self.arrow_active = false;
+        self.arrow_drag = None;
+        self.arrows.clear();
+        self.selected_arrow = None;
+    }
+
+    pub(crate) fn toggle_arrow(&mut self) {
+        if !self.arrow_active && self.image.is_none() {
+            return;
+        }
+        self.arrow_active = !self.arrow_active;
+        self.arrow_drag = None;
+        if self.arrow_active {
+            if self.crop_active {
+                self.toggle_crop();
+            }
+            self.picker_active = false;
+            self.picker_color = None;
+            self.dragging = false;
+            self.arrows.clear();
+            self.selected_arrow = None;
+            self.show_toast(
+                "Arrow: kéo để vẽ mũi tên, kéo để chỉnh, Delete xóa, Enter lưu, Esc hủy"
+                    .to_string(),
+            );
+        } else {
+            self.arrows.clear();
+            self.selected_arrow = None;
+            self.clear_toast();
+        }
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.set_cursor(if self.arrow_active {
+                CursorIcon::Crosshair
+            } else {
+                CursorIcon::Default
+            });
+            window.request_redraw();
+        }
+    }
+
+    fn arrow_hit(&self) -> Option<(usize, ArrowHit)> {
+        let scale = self.render_scale(self.zoom)?;
+        let point = self.crop_image_point(self.cursor_x, self.cursor_y)?;
+        let tolerance = 8.0 / scale.max(0.001);
+        arrow_hit_at(&self.arrows, point, tolerance)
+    }
+
+    fn clamped_image_point(&self, point: (f64, f64)) -> Option<(f64, f64)> {
+        let (bounds_w, bounds_h) = self.crop_dimensions()?;
+        Some((
+            point.0.clamp(0.0, bounds_w.saturating_sub(1) as f64),
+            point.1.clamp(0.0, bounds_h.saturating_sub(1) as f64),
+        ))
+    }
+
+    pub(crate) fn start_arrow_drag(&mut self) {
+        let Some(point) = self.crop_image_point(self.cursor_x, self.cursor_y) else {
+            return;
+        };
+        let Some(clamped) = self.clamped_image_point(point) else {
+            return;
+        };
+        let Some((bounds_w, bounds_h)) = self.crop_dimensions() else {
+            return;
+        };
+
+        match self.arrow_hit() {
+            Some((index, ArrowHit::Drag)) => {
+                self.selected_arrow = Some(index);
+                self.arrow_drag = Some(ArrowDrag {
+                    mode: ArrowDragMode::Move,
+                    index,
+                    start_image: point,
+                    start_arrow: self.arrows[index],
+                });
+            }
+            Some((index, ArrowHit::Start)) => {
+                self.selected_arrow = Some(index);
+                self.arrow_drag = Some(ArrowDrag {
+                    mode: ArrowDragMode::Resize(ArrowHandle::Start),
+                    index,
+                    start_image: point,
+                    start_arrow: self.arrows[index],
+                });
+            }
+            Some((index, ArrowHit::End)) => {
+                self.selected_arrow = Some(index);
+                self.arrow_drag = Some(ArrowDrag {
+                    mode: ArrowDragMode::Resize(ArrowHandle::End),
+                    index,
+                    start_image: point,
+                    start_arrow: self.arrows[index],
+                });
+            }
+            _ => {
+                let arrow = Arrow::new(clamped, clamped, bounds_w, bounds_h);
+                self.arrows.push(arrow);
+                let index = self.arrows.len() - 1;
+                self.selected_arrow = Some(index);
+                self.arrow_drag = Some(ArrowDrag {
+                    mode: ArrowDragMode::New,
+                    index,
+                    start_image: clamped,
+                    start_arrow: arrow,
+                });
+            }
+        }
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn update_arrow_drag(&mut self) {
+        if !self.arrow_active {
+            return;
+        }
+        let Some(drag) = self.arrow_drag else {
+            return;
+        };
+        let Some(raw_point) = self.crop_image_point(self.cursor_x, self.cursor_y) else {
+            return;
+        };
+        let Some(point) = self.clamped_image_point(raw_point) else {
+            return;
+        };
+        let Some((bounds_w, bounds_h)) = self.crop_dimensions() else {
+            return;
+        };
+
+        let updated = match drag.mode {
+            ArrowDragMode::New => resized_arrow(&drag.start_arrow, ArrowHandle::End, point),
+            ArrowDragMode::Resize(handle) => resized_arrow(&drag.start_arrow, handle, point),
+            ArrowDragMode::Move => {
+                let (dx, dy) = constrain_arrow_move(
+                    &drag.start_arrow,
+                    raw_point.0 - drag.start_image.0,
+                    raw_point.1 - drag.start_image.1,
+                    bounds_w,
+                    bounds_h,
+                );
+                moved_arrow(&drag.start_arrow, dx, dy)
+            }
+        };
+        if let Some(arrow) = self.arrows.get_mut(drag.index) {
+            *arrow = clamp_arrow(&updated, bounds_w, bounds_h);
+        }
+    }
+
+    pub(crate) fn finish_arrow_drag(&mut self) {
+        self.update_arrow_drag();
+        let Some(drag) = self.arrow_drag.take() else {
+            return;
+        };
+        if let Some(arrow) = self.arrows.get(drag.index) {
+            let scale = self.render_scale(self.zoom).unwrap_or(1.0).max(0.001);
+            let min_length = 4.0 / scale;
+            if drag.mode == ArrowDragMode::New && arrow.length() < min_length {
+                self.arrows.remove(drag.index);
+                self.selected_arrow = None;
+            } else {
+                self.selected_arrow = Some(drag.index);
+            }
+        } else {
+            self.selected_arrow = None;
+        }
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+        self.update_arrow_cursor_icon();
+    }
+
+    pub(crate) fn update_arrow_cursor_icon(&self) {
+        let Some(window) = self.window else {
+            return;
+        };
+        let icon = match self.arrow_hit() {
+            Some((_, ArrowHit::Drag)) => CursorIcon::Move,
+            Some((_, ArrowHit::Start | ArrowHit::End)) => CursorIcon::Pointer,
+            _ => CursorIcon::Crosshair,
+        };
+        window.set_cursor(icon);
+    }
+
+    pub(crate) fn delete_selected_arrow(&mut self) {
+        let Some(index) = self.selected_arrow.take() else {
+            self.show_toast("Arrow: chưa chọn mũi tên nào".to_string());
+            self.update_window_title();
+            return;
+        };
+        if index < self.arrows.len() {
+            self.arrows.remove(index);
+        }
+        self.arrow_drag = None;
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn undo_arrow(&mut self) {
+        self.arrow_drag = None;
+        if self.arrows.pop().is_some() {
+            self.selected_arrow = None;
+            if let Some(window) = self.window {
+                window.request_redraw();
+            }
+        }
+    }
+
     pub(crate) fn copy_picker_color(&mut self) {
         let Some(color) = self.picker_color else {
             self.show_toast("Picker: move cursor over image first".to_string());
@@ -444,7 +669,11 @@ impl App {
         if code == KeyCode::KeyZ
             && (self.modifiers.state().control_key() || self.modifiers.state().super_key())
         {
-            self.undo_triage();
+            if self.arrow_active {
+                self.undo_arrow();
+            } else {
+                self.undo_triage();
+            }
             return;
         }
 
@@ -480,6 +709,10 @@ impl App {
                     self.toggle_crop();
                     return;
                 }
+                if self.arrow_active {
+                    self.toggle_arrow();
+                    return;
+                }
                 if self.fullscreen {
                     self.toggle_fullscreen();
                 } else {
@@ -510,11 +743,17 @@ impl App {
             {
                 self.copy_image_to_clipboard();
             }
-            KeyCode::KeyC => self.toggle_crop(),
+            KeyCode::KeyC => {
+                if !self.arrow_active {
+                    self.toggle_crop();
+                }
+            }
+            KeyCode::KeyA => self.toggle_arrow(),
             KeyCode::Digit1 => self.choose_crop_ratio(CropRatio::Square),
             KeyCode::Digit2 => self.choose_crop_ratio(CropRatio::FourThree),
             KeyCode::Digit3 => self.choose_crop_ratio(CropRatio::SixteenNine),
             KeyCode::KeyF => self.choose_crop_ratio(CropRatio::Free),
+            KeyCode::Enter if self.arrow_active => self.save_arrow_image(),
             KeyCode::Enter if self.crop_active => self.save_crop(),
             KeyCode::KeyV
                 if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
@@ -522,24 +761,27 @@ impl App {
                 self.paste_image_from_clipboard();
             }
             KeyCode::KeyR => {
-                if self.crop_active {
+                if self.crop_active || self.arrow_active {
                     return;
                 }
                 self.rotate(90);
             }
             KeyCode::KeyL => {
-                if self.crop_active {
+                if self.crop_active || self.arrow_active {
                     return;
                 }
                 self.rotate(-90);
             }
             KeyCode::KeyS => {
-                if self.crop_active {
+                if self.crop_active || self.arrow_active {
                     return;
                 }
                 self.save_image();
             }
             KeyCode::KeyE => {
+                if self.arrow_active {
+                    return;
+                }
                 self.save_clean_copy();
             }
             KeyCode::KeyI => {
@@ -549,27 +791,35 @@ impl App {
                     window.request_redraw();
                 }
             }
-            KeyCode::KeyP => self.toggle_picker(),
+            KeyCode::KeyP => {
+                if !self.arrow_active {
+                    self.toggle_picker();
+                }
+            }
             KeyCode::Delete | KeyCode::Backspace => {
+                if self.arrow_active {
+                    self.delete_selected_arrow();
+                    return;
+                }
                 if self.crop_active {
                     return;
                 }
                 self.delete_current_image();
             }
             KeyCode::ArrowRight | KeyCode::ArrowDown | KeyCode::PageDown => {
-                if self.crop_active {
+                if self.crop_active || self.arrow_active {
                     return;
                 }
                 self.next_image();
             }
             KeyCode::ArrowLeft | KeyCode::ArrowUp | KeyCode::PageUp => {
-                if self.crop_active {
+                if self.crop_active || self.arrow_active {
                     return;
                 }
                 self.prev_image();
             }
             KeyCode::Home => {
-                if self.crop_active {
+                if self.crop_active || self.arrow_active {
                     return;
                 }
                 if !self.images.is_empty() {
@@ -583,7 +833,7 @@ impl App {
                 }
             }
             KeyCode::End if !self.images.is_empty() => {
-                if self.crop_active {
+                if self.crop_active || self.arrow_active {
                     return;
                 }
                 self.image_index = self.images.len() - 1;
@@ -644,10 +894,44 @@ mod tests {
 
         app.choose_crop_ratio(CropRatio::Square);
         assert_eq!(app.crop_ratio, CropRatio::Square);
-        assert_eq!(app.crop_rect, Some(centered_crop(160, 100, CropRatio::Square)));
+        assert_eq!(
+            app.crop_rect,
+            Some(centered_crop(160, 100, CropRatio::Square))
+        );
 
         app.toggle_crop();
         assert_eq!(app.crop_ratio, CropRatio::Free);
+    }
+
+    #[test]
+    fn arrow_mode_is_exclusive_with_crop_and_picker() {
+        use crate::App;
+        use std::sync::Arc;
+
+        let mut app = App::new();
+        app.image = Some(Arc::new(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::new(160, 100),
+        )));
+
+        app.toggle_crop();
+        assert!(app.crop_active);
+        app.toggle_arrow();
+        assert!(app.arrow_active);
+        assert!(!app.crop_active);
+        assert!(app.crop_rect.is_none());
+
+        app.arrows.push(crate::crop::Arrow::new(
+            (10.0, 10.0),
+            (50.0, 10.0),
+            160,
+            100,
+        ));
+        app.selected_arrow = Some(0);
+        app.toggle_picker();
+        assert!(app.picker_active);
+        assert!(!app.arrow_active);
+        assert!(app.arrows.is_empty());
+        assert!(app.selected_arrow.is_none());
     }
 
     #[test]

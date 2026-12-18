@@ -200,6 +200,10 @@ struct App {
     crop_ratio: crop::CropRatio,
     crop_rect: Option<(u32, u32, u32, u32)>,
     crop_drag: Option<crop::CropDrag>,
+    arrow_active: bool,
+    arrows: Vec<crop::Arrow>,
+    selected_arrow: Option<usize>,
+    arrow_drag: Option<crop::ArrowDrag>,
     triage_undo: Vec<triage::TrashedEntry>,
     toolbar_hover: Option<toolbar::ToolbarAction>,
 }
@@ -270,6 +274,10 @@ impl App {
             crop_ratio: crop::CropRatio::Free,
             crop_rect: None,
             crop_drag: None,
+            arrow_active: false,
+            arrows: Vec::new(),
+            selected_arrow: None,
+            arrow_drag: None,
             triage_undo: Vec::new(),
             toolbar_hover: None,
         }
@@ -556,13 +564,20 @@ impl ApplicationHandler for App {
                 self.cursor_x = x;
                 self.cursor_y = y;
 
-                if self.crop_drag.is_some() {
+                if self.arrow_drag.is_some() {
+                    self.update_arrow_drag();
+                    if let Some(window) = self.window {
+                        window.request_redraw();
+                    }
+                } else if self.crop_drag.is_some() {
                     self.update_crop_drag();
                     if let Some(window) = self.window {
                         window.request_redraw();
                     }
                 } else if self.crop_active {
                     self.update_crop_cursor_icon();
+                } else if self.arrow_active {
+                    self.update_arrow_cursor_icon();
                 }
 
                 if self.picker_active && !self.gallery_mode {
@@ -602,6 +617,14 @@ impl ApplicationHandler for App {
                         match state {
                             winit::event::ElementState::Pressed => self.start_crop_drag(),
                             winit::event::ElementState::Released => self.finish_crop_drag(),
+                        }
+                        return;
+                    }
+
+                    if self.arrow_active {
+                        match state {
+                            winit::event::ElementState::Pressed => self.start_arrow_drag(),
+                            winit::event::ElementState::Released => self.finish_arrow_drag(),
                         }
                         return;
                     }

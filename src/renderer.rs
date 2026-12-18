@@ -39,6 +39,7 @@ impl App {
         let toolbar_state = ToolbarState {
             hovered: self.toolbar_hover,
             crop_active: self.crop_active,
+            arrow_active: self.arrow_active,
             picker_active: self.picker_active,
             info_active: self.show_info,
         };
@@ -88,6 +89,8 @@ impl App {
             info_lines,
             self.crop_active,
             self.crop_rect,
+            &self.arrows,
+            self.selected_arrow,
             toolbar_state,
             toast_text.as_deref(),
             self.verbose,
@@ -367,6 +370,8 @@ fn render_image(
     info_lines: Vec<String>,
     crop_active: bool,
     crop_rect: Option<(u32, u32, u32, u32)>,
+    arrows: &[crate::crop::Arrow],
+    selected_arrow: Option<usize>,
     toolbar_state: ToolbarState,
     toast_text: Option<&str>,
     verbose: bool,
@@ -552,6 +557,22 @@ fn render_image(
         }
     }
 
+    if !arrows.is_empty() {
+        draw_arrows_overlay(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale_factor,
+            offset_x,
+            offset_y,
+            scale,
+            dst_w,
+            dst_h,
+            arrows,
+            selected_arrow,
+        );
+    }
+
     if crop_active && let Some((x, y, w, h)) = crop_rect {
         let cx = offset_x + (x as f64 * scale).round() as i64;
         let cy = offset_y + (y as f64 * scale).round() as i64;
@@ -605,6 +626,80 @@ fn render_image(
             render_start.elapsed().as_millis(),
             present_time.as_millis()
         ));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_arrows_overlay(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    offset_x: i64,
+    offset_y: i64,
+    scale: f64,
+    dst_w: u32,
+    dst_h: u32,
+    arrows: &[crate::crop::Arrow],
+    selected: Option<usize>,
+) {
+    if width == 0 || height == 0 || !scale.is_finite() || scale <= 0.0 {
+        return;
+    }
+    let clip_x0 = offset_x.max(0);
+    let clip_y0 = offset_y.max(0);
+    let clip_x1 = (offset_x + dst_w as i64).min(width as i64);
+    let clip_y1 = (offset_y + dst_h as i64).min(height as i64);
+    let color = crate::crop::ARROW_COLOR;
+    let packed_color = ((color[0] as u32) << 16) | ((color[1] as u32) << 8) | color[2] as u32;
+
+    for arrow in arrows {
+        let screen_arrow = crate::crop::Arrow {
+            start: (
+                offset_x as f64 + arrow.start.0 * scale,
+                offset_y as f64 + arrow.start.1 * scale,
+            ),
+            end: (
+                offset_x as f64 + arrow.end.0 * scale,
+                offset_y as f64 + arrow.end.1 * scale,
+            ),
+            head_length: arrow.head_length * scale,
+            head_angle: arrow.head_angle,
+        };
+        let thickness = (crate::crop::arrow_thickness(arrow) * scale).max(1.0);
+        crate::crop::rasterize_arrow(&screen_arrow, thickness, width, height, |x, y| {
+            if x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1 {
+                buffer[(y as u32 * width + x as u32) as usize] = packed_color;
+            }
+        });
+    }
+
+    let Some(arrow) = selected.and_then(|index| arrows.get(index)) else {
+        return;
+    };
+    let handle = (8.0 * scale_factor).round().clamp(6.0, 16.0) as i64;
+    let half = handle / 2;
+    let points = [
+        (
+            offset_x + (arrow.start.0 * scale).round() as i64,
+            offset_y + (arrow.start.1 * scale).round() as i64,
+        ),
+        (
+            offset_x + (arrow.end.0 * scale).round() as i64,
+            offset_y + (arrow.end.1 * scale).round() as i64,
+        ),
+    ];
+    for (hx, hy) in points {
+        draw_rect(
+            buffer,
+            width,
+            height,
+            hx - half,
+            hy - half,
+            handle as u32,
+            handle as u32,
+            0x4a90e2,
+        );
     }
 }
 
@@ -1043,6 +1138,7 @@ mod tests {
             ToolbarState {
                 hovered: Some(ToolbarAction::Delete),
                 crop_active: true,
+                arrow_active: false,
                 picker_active: false,
                 info_active: false,
             },
@@ -1097,6 +1193,39 @@ mod tests {
         assert!(draw_toast(&mut buffer, 100, 100, 1.0, None, false).is_none());
         assert!(draw_toast(&mut buffer, 100, 100, 1.0, Some(""), false).is_none());
         assert!(buffer.iter().all(|&pixel| pixel == 0x202020));
+    }
+
+    #[test]
+    fn arrows_overlay_draws_inside_image_and_selected_handles() {
+        use super::draw_arrows_overlay;
+
+        let (width, height) = (200u32, 120u32);
+        let mut buffer = vec![0u32; (width * height) as usize];
+        let arrows = vec![crate::crop::Arrow::new(
+            (10.0, 20.0),
+            (90.0, 20.0),
+            100,
+            100,
+        )];
+        draw_arrows_overlay(
+            &mut buffer,
+            width,
+            height,
+            1.0,
+            20,
+            10,
+            1.0,
+            100,
+            100,
+            &arrows,
+            Some(0),
+        );
+
+        let at = |x: i64, y: i64| buffer[(y as u32 * width + x as u32) as usize];
+        assert_eq!(at(60, 30), 0xff4040, "shaft");
+        assert_eq!(at(30, 30), 0x4a90e2, "start handle");
+        assert_eq!(at(110, 30), 0x4a90e2, "end handle");
+        assert_eq!(at(2, 2), 0, "outside image clip");
     }
 
     #[test]

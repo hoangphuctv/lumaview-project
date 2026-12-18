@@ -9,6 +9,7 @@ pub(crate) enum ToolbarAction {
     RotateLeft,
     RotateRight,
     Crop,
+    Arrow,
     Picker,
     Info,
     Gallery,
@@ -17,7 +18,7 @@ pub(crate) enum ToolbarAction {
 
 /// Fixed button order and labels. Short ASCII labels keep glyph coverage
 /// predictable with the bundled vector font.
-pub(crate) const BUTTONS: [(ToolbarAction, &str); 12] = [
+pub(crate) const BUTTONS: [(ToolbarAction, &str); 13] = [
     (ToolbarAction::Prev, "<"),
     (ToolbarAction::Next, ">"),
     (ToolbarAction::ZoomOut, "-"),
@@ -26,6 +27,7 @@ pub(crate) const BUTTONS: [(ToolbarAction, &str); 12] = [
     (ToolbarAction::RotateLeft, "RotL"),
     (ToolbarAction::RotateRight, "RotR"),
     (ToolbarAction::Crop, "Crop"),
+    (ToolbarAction::Arrow, "Arrow"),
     (ToolbarAction::Picker, "Pick"),
     (ToolbarAction::Info, "Info"),
     (ToolbarAction::Gallery, "Grid"),
@@ -37,6 +39,7 @@ pub(crate) const BUTTONS: [(ToolbarAction, &str); 12] = [
 pub(crate) struct ToolbarState {
     pub(crate) hovered: Option<ToolbarAction>,
     pub(crate) crop_active: bool,
+    pub(crate) arrow_active: bool,
     pub(crate) picker_active: bool,
     pub(crate) info_active: bool,
 }
@@ -45,6 +48,7 @@ impl ToolbarState {
     pub(crate) fn is_active(self, action: ToolbarAction) -> bool {
         match action {
             ToolbarAction::Crop => self.crop_active,
+            ToolbarAction::Arrow => self.arrow_active,
             ToolbarAction::Picker => self.picker_active,
             ToolbarAction::Info => self.info_active,
             _ => false,
@@ -63,7 +67,7 @@ pub(crate) struct ToolbarButton {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ToolbarLayout {
     pub(crate) panel: (i64, i64, u32, u32),
-    pub(crate) buttons: [ToolbarButton; 12],
+    pub(crate) buttons: [ToolbarButton; 13],
 }
 
 impl ToolbarLayout {
@@ -116,7 +120,7 @@ pub(crate) fn layout(width: u32, height: u32, scale_factor: f64) -> Option<Toolb
         action: ToolbarAction::Prev,
         label: "",
         rect: (0, 0, 0, 0),
-    }; 12];
+    }; 13];
     for (index, (action, label)) in BUTTONS.iter().enumerate() {
         let x = panel_x + panel_padding + index as i64 * (button_width + gap);
         let y = panel_y + panel_padding / 2;
@@ -148,7 +152,8 @@ mod tests {
         assert!(py + ph as i64 <= 800);
         assert_eq!(toolbar.buttons.len(), BUTTONS.len());
         assert_eq!(toolbar.buttons[0].action, ToolbarAction::Prev);
-        assert_eq!(toolbar.buttons[11].action, ToolbarAction::Delete);
+        assert_eq!(toolbar.buttons[8].action, ToolbarAction::Arrow);
+        assert_eq!(toolbar.buttons[12].action, ToolbarAction::Delete);
     }
 
     #[test]

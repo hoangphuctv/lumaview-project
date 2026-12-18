@@ -42,7 +42,39 @@ pub(crate) fn apply_orientation(
     }
 }
 
+fn derived_output_path(source: &Path, suffix: &str) -> PathBuf {
+    let stem = source
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("image");
+    let parent = source.parent().unwrap_or_else(|| Path::new("."));
+    let mut output = parent.join(format!("{stem}_{suffix}.png"));
+    let mut counter = 2;
+    while output.exists() {
+        output = parent.join(format!("{stem}_{suffix}-{counter}.png"));
+        counter += 1;
+    }
+    output
+}
+
 impl App {
+    fn open_derived_image(&mut self, output: PathBuf, image: image::DynamicImage, toast: String) {
+        // Put the derived image right after the image it came from so going
+        // back returns to that image, then open it right away.
+        let index = (self.image_index + 1).min(self.images.len());
+        self.cache_decoded_image(output.clone(), Arc::new(image));
+        self.images.insert(index, output.clone());
+        self.image_index = index;
+        self.load_image(output.to_string_lossy().as_ref());
+        self.reset_view();
+        self.show_toast(toast);
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+            window.request_redraw();
+        }
+    }
+
     pub(crate) fn save_crop(&mut self) {
         let Some(rect) = self.crop_rect else {
             self.show_toast("Crop: chọn vùng trước".to_string());
@@ -67,17 +99,7 @@ impl App {
         let w = w.min(image.width() - x).max(1);
         let h = h.min(image.height() - y).max(1);
         let cropped = image.crop_imm(x, y, w, h);
-        let stem = source
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("image");
-        let parent = source.parent().unwrap_or_else(|| std::path::Path::new("."));
-        let mut output = parent.join(format!("{stem}_crop.png"));
-        let mut counter = 2;
-        while output.exists() {
-            output = parent.join(format!("{stem}_crop-{counter}.png"));
-            counter += 1;
-        }
+        let output = derived_output_path(&source, "crop");
         match cropped.save(&output) {
             Ok(()) => {
                 let name = output
@@ -89,18 +111,69 @@ impl App {
                 self.crop_drag = None;
                 self.crop_rect = None;
                 self.crop_ratio = crate::crop::CropRatio::Free;
-
-                // Put the crop right after the image it came from so going
-                // back returns to that image, then open the crop right away.
-                let index = (self.image_index + 1).min(self.images.len());
-                self.cache_decoded_image(output.clone(), Arc::new(cropped));
-                self.images.insert(index, output.clone());
-                self.image_index = index;
-                self.load_image(output.to_string_lossy().as_ref());
-                self.reset_view();
-                self.show_toast(format!("Crop saved: {name}"));
+                self.open_derived_image(output, cropped, format!("Crop saved: {name}"));
             }
             Err(error) => self.show_toast(format!("Crop save failed: {error}")),
+        }
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn save_arrow_image(&mut self) {
+        if self.arrows.is_empty() {
+            self.show_toast("Arrow: vẽ mũi tên trước".to_string());
+            self.update_window_title();
+            return;
+        }
+        let Some(source) = self.images.get(self.image_index).cloned() else {
+            return;
+        };
+        let Some(image) = self.image.as_ref() else {
+            return;
+        };
+        let image = match self.rotation.rem_euclid(360) {
+            90 => image.rotate90(),
+            180 => image.rotate180(),
+            270 => image.rotate270(),
+            _ => (**image).clone(),
+        };
+        let mut rgba = image.to_rgba8();
+        let width = rgba.width();
+        let height = rgba.height();
+        let raw = rgba.as_mut();
+        let color = crate::crop::ARROW_COLOR;
+        for arrow in &self.arrows {
+            let arrow = crate::crop::clamp_arrow(arrow, width, height);
+            crate::crop::rasterize_arrow(
+                &arrow,
+                crate::crop::arrow_thickness(&arrow),
+                width,
+                height,
+                |x, y| {
+                    let index = ((y as u32 * width + x as u32) * 4) as usize;
+                    raw[index] = color[0];
+                    raw[index + 1] = color[1];
+                    raw[index + 2] = color[2];
+                    raw[index + 3] = 255;
+                },
+            );
+        }
+        let annotated = image::DynamicImage::ImageRgba8(rgba);
+        let output = derived_output_path(&source, "arrow");
+        match annotated.save(&output) {
+            Ok(()) => {
+                let name = output
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("arrow.png")
+                    .to_string();
+                self.cancel_arrow_state();
+                self.clear_toast();
+                self.open_derived_image(output, annotated, format!("Arrow saved: {name}"));
+            }
+            Err(error) => self.show_toast(format!("Arrow save failed: {error}")),
         }
         self.update_window_title();
         if let Some(window) = self.window {
@@ -317,6 +390,11 @@ end try"#,
         self.clear_toast();
         self.picker_active = false;
         self.picker_color = None;
+        let had_arrow_mode = self.arrow_active;
+        self.cancel_arrow_state();
+        if had_arrow_mode && let Some(window) = self.window {
+            window.set_cursor(winit::window::CursorIcon::Default);
+        }
         self.recent_images.retain(|recent| recent != &image_path);
         self.recent_images.insert(0, image_path.clone());
         self.recent_images.truncate(20);
@@ -700,6 +778,60 @@ mod tests {
         assert_eq!(app.images.len(), 3);
         assert_eq!(app.images[2], second);
         assert_eq!(app.image_index, 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_arrow_image_bakes_arrow_png_and_opens_it() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_arrow_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("photo.png");
+        let white = image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(
+            32,
+            32,
+            image::Rgba([255, 255, 255, 255]),
+        ));
+        white.save(&source).unwrap();
+
+        let mut app = App::new();
+        app.images = vec![source.clone()];
+        app.image_index = 0;
+        app.image = Some(Arc::new(white));
+        app.arrow_active = true;
+        app.arrows = vec![crate::crop::Arrow::new((4.0, 16.0), (28.0, 16.0), 32, 32)];
+        app.save_arrow_image();
+
+        let output = dir.join("photo_arrow.png");
+        assert!(output.exists(), "arrow image should be created");
+        let baked = image::open(&output).unwrap().to_rgba8();
+        assert_eq!(baked.dimensions(), (32, 32));
+        assert_eq!(baked.get_pixel(16, 16).0, [255, 64, 64, 255]);
+        let original = image::open(&source).unwrap().to_rgba8();
+        assert_eq!(original.get_pixel(16, 16).0, [255, 255, 255, 255]);
+
+        assert_eq!(app.images, vec![source.clone(), output]);
+        assert_eq!(app.image_index, 1);
+        assert!(!app.arrow_active);
+        assert!(app.arrows.is_empty());
+
+        // Saving again with an existing output never overwrites it.
+        let mut second = App::new();
+        second.images = vec![source];
+        second.image_index = 0;
+        second.image = Some(Arc::new(image::DynamicImage::ImageRgba8(
+            image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 255, 255, 255])),
+        )));
+        second.arrows = vec![crate::crop::Arrow::new((4.0, 16.0), (28.0, 16.0), 32, 32)];
+        second.save_arrow_image();
+        assert!(dir.join("photo_arrow-2.png").exists());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 
