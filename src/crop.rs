@@ -619,8 +619,12 @@ pub(crate) fn arrow_hit_at(
     })
 }
 
-/// Fills a convex polygon using pixel-center scanline sampling.
-pub(crate) fn fill_convex_polygon<F: FnMut(i64, i64)>(
+const ARROW_AA_SUBSAMPLES: usize = 8;
+
+/// Fills a polygon with anti-aliasing. Each row is sampled at multiple sub-row
+/// positions and horizontal pixel coverage is computed analytically, so edges
+/// blend smoothly with the destination instead of looking stair-stepped.
+fn rasterize_polygon_aa<F: FnMut(i64, i64, f32)>(
     points: &[(f64, f64)],
     bounds_w: u32,
     bounds_h: u32,
@@ -650,46 +654,92 @@ pub(crate) fn fill_convex_polygon<F: FnMut(i64, i64)>(
         return;
     }
 
+    let min_x = points
+        .iter()
+        .map(|point| point.0)
+        .fold(f64::INFINITY, f64::min);
+    let max_x = points
+        .iter()
+        .map(|point| point.0)
+        .fold(f64::NEG_INFINITY, f64::max);
+    let clip_left = min_x.floor().max(0.0) as i64;
+    let clip_right = max_x.ceil().min(bounds_w as f64) as i64;
+    if clip_left >= clip_right {
+        return;
+    }
+
+    let mut coverage = vec![0.0_f32; (clip_right - clip_left) as usize];
     let mut intersections = [0.0_f64; 8];
+    let inv_samples = 1.0 / ARROW_AA_SUBSAMPLES as f32;
+
     for py in first_y..last_y {
-        let sample_y = py as f64 + 0.5;
-        let mut count = 0usize;
-        for index in 0..points.len() {
-            let (x1, y1) = points[index];
-            let (x2, y2) = points[(index + 1) % points.len()];
-            let crosses = (y1 <= sample_y && y2 > sample_y) || (y2 <= sample_y && y1 > sample_y);
-            if !crosses {
+        let mut used_left = usize::MAX;
+        let mut used_right = 0usize;
+        for sample in 0..ARROW_AA_SUBSAMPLES {
+            let sample_y = py as f64 + (sample as f64 + 0.5) / ARROW_AA_SUBSAMPLES as f64;
+            let mut count = 0usize;
+            for index in 0..points.len() {
+                let (x1, y1) = points[index];
+                let (x2, y2) = points[(index + 1) % points.len()];
+                let crosses =
+                    (y1 <= sample_y && y2 > sample_y) || (y2 <= sample_y && y1 > sample_y);
+                if !crosses {
+                    continue;
+                }
+                let x = x1 + (sample_y - y1) * (x2 - x1) / (y2 - y1);
+                if count < intersections.len() {
+                    intersections[count] = x;
+                    count += 1;
+                }
+            }
+            if count < 2 {
                 continue;
             }
-            let x = x1 + (sample_y - y1) * (x2 - x1) / (y2 - y1);
-            if count < intersections.len() {
-                intersections[count] = x;
-                count += 1;
+            intersections[..count]
+                .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+            for pair in intersections[..count].chunks_exact(2) {
+                let span_start = pair[0].max(clip_left as f64);
+                let span_end = pair[1].min(clip_right as f64);
+                if span_end <= span_start {
+                    continue;
+                }
+                let start_px = span_start.floor() as i64;
+                let end_px = span_end.ceil() as i64;
+                for px in start_px..end_px {
+                    let pixel_left = px as f64;
+                    let overlap =
+                        (span_end.min(pixel_left + 1.0) - span_start.max(pixel_left)).max(0.0);
+                    if overlap <= 0.0 {
+                        continue;
+                    }
+                    let index = (px - clip_left) as usize;
+                    coverage[index] += overlap as f32 * inv_samples;
+                    used_left = used_left.min(index);
+                    used_right = used_right.max(index);
+                }
             }
         }
-        if count < 2 {
-            continue;
-        }
-        intersections[..count]
-            .sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        for pair in intersections[..count].chunks_exact(2) {
-            let start_x = ((pair[0] - 0.5).ceil() as i64).max(0);
-            let end_x = ((pair[1] - 0.5).floor() as i64).min(bounds_w as i64 - 1);
-            for px in start_x..=end_x {
-                put(px, py);
+
+        if used_left != usize::MAX {
+            for index in used_left..=used_right {
+                let cov = coverage[index].clamp(0.0, 1.0);
+                coverage[index] = 0.0;
+                if cov > 0.0 {
+                    put(clip_left + index as i64, py, cov);
+                }
             }
         }
     }
 }
 
-/// Rasterizes an arrow as a filled shaft and arrowhead. Coordinates are in the
-/// same space as `arrow`; `put` receives clipped pixel coordinates.
-pub(crate) fn rasterize_arrow<F: FnMut(i64, i64)>(
+/// Rasterizes an arrow as an anti-aliased outline. Coordinates are in the same
+/// space as `arrow`; `put` receives clipped pixel coordinates with coverage.
+pub(crate) fn rasterize_arrow<F: FnMut(i64, i64, f32)>(
     arrow: &Arrow,
     thickness: f64,
     bounds_w: u32,
     bounds_h: u32,
-    mut put: F,
+    put: F,
 ) {
     if !thickness.is_finite() || thickness <= 0.0 {
         return;
@@ -702,29 +752,33 @@ pub(crate) fn rasterize_arrow<F: FnMut(i64, i64)>(
     let ux = (arrow.end.0 - arrow.start.0) / length;
     let uy = (arrow.end.1 - arrow.start.1) / length;
     let half = thickness * 0.5;
-    let px = -uy * half;
-    let py = ux * half;
+    let nx = -uy;
+    let ny = ux;
     let base_distance = (arrow.head_length * arrow.head_angle.cos()).max(0.0);
 
     if base_distance < length {
         let base_x = arrow.end.0 - ux * base_distance;
         let base_y = arrow.end.1 - uy * base_distance;
-        let shaft = [
-            (arrow.start.0 + px, arrow.start.1 + py),
-            (arrow.start.0 - px, arrow.start.1 - py),
-            (base_x - px, base_y - py),
-            (base_x + px, base_y + py),
+        let wing_offset = arrow.head_length.max(0.0) * arrow.head_angle.sin().abs();
+        let outline = [
+            (arrow.start.0 + nx * half, arrow.start.1 + ny * half),
+            (base_x + nx * half, base_y + ny * half),
+            (base_x + nx * wing_offset, base_y + ny * wing_offset),
+            arrow.end,
+            (base_x - nx * wing_offset, base_y - ny * wing_offset),
+            (base_x - nx * half, base_y - ny * half),
+            (arrow.start.0 - nx * half, arrow.start.1 - ny * half),
         ];
-        fill_convex_polygon(&shaft, bounds_w, bounds_h, &mut put);
+        rasterize_polygon_aa(&outline, bounds_w, bounds_h, put);
+    } else {
+        let [left, right] = arrow_head_points(
+            arrow.start,
+            arrow.end,
+            arrow.head_length.max(0.0),
+            arrow.head_angle,
+        );
+        rasterize_polygon_aa(&[arrow.end, left, right], bounds_w, bounds_h, put);
     }
-
-    let [left, right] = arrow_head_points(
-        arrow.start,
-        arrow.end,
-        arrow.head_length.max(0.0),
-        arrow.head_angle,
-    );
-    fill_convex_polygon(&[arrow.end, left, right], bounds_w, bounds_h, put);
 }
 
 #[cfg(test)]
@@ -904,14 +958,16 @@ mod tests {
 
     #[test]
     fn rasterize_arrow_covers_shaft_and_head() {
-        let arrow = Arrow::new((10.0, 50.0), (90.0, 50.0), 100, 100);
-        let mut pixels = vec![false; 100 * 100];
-        rasterize_arrow(&arrow, 4.0, 100, 100, |x, y| {
-            pixels[y as usize * 100 + x as usize] = true;
+        let arrow = Arrow::new((10.0, 50.3), (90.0, 50.3), 100, 100);
+        let mut coverage = vec![0.0_f32; 100 * 100];
+        rasterize_arrow(&arrow, 4.0, 100, 100, |x, y, cov| {
+            coverage[y as usize * 100 + x as usize] = cov;
         });
-        assert!(pixels[50 * 100 + 20], "shaft pixel");
-        assert!(pixels[50 * 100 + 88], "arrowhead pixel");
-        assert!(!pixels[50 * 100 + 98], "nothing past the tip");
-        assert!(!pixels[10 * 100 + 20], "outside arrow");
+        assert!(coverage[50 * 100 + 20] > 0.99, "shaft pixel");
+        assert!(coverage[50 * 100 + 88] > 0.0, "arrowhead pixel");
+        assert_eq!(coverage[50 * 100 + 98], 0.0, "nothing past the tip");
+        assert_eq!(coverage[10 * 100 + 20], 0.0, "outside arrow");
+        let edge = coverage[48 * 100 + 20];
+        assert!(edge > 0.0 && edge < 1.0, "edge is anti-aliased: {edge}");
     }
 }

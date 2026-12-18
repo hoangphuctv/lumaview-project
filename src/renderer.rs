@@ -651,7 +651,6 @@ fn draw_arrows_overlay(
     let clip_x1 = (offset_x + dst_w as i64).min(width as i64);
     let clip_y1 = (offset_y + dst_h as i64).min(height as i64);
     let color = crate::crop::ARROW_COLOR;
-    let packed_color = ((color[0] as u32) << 16) | ((color[1] as u32) << 8) | color[2] as u32;
 
     for arrow in arrows {
         let screen_arrow = crate::crop::Arrow {
@@ -667,10 +666,26 @@ fn draw_arrows_overlay(
             head_angle: arrow.head_angle,
         };
         let thickness = (crate::crop::arrow_thickness(arrow) * scale).max(1.0);
-        crate::crop::rasterize_arrow(&screen_arrow, thickness, width, height, |x, y| {
-            if x >= clip_x0 && x < clip_x1 && y >= clip_y0 && y < clip_y1 {
-                buffer[(y as u32 * width + x as u32) as usize] = packed_color;
+        crate::crop::rasterize_arrow(&screen_arrow, thickness, width, height, |x, y, cov| {
+            if cov <= 0.0 || x < clip_x0 || x >= clip_x1 || y < clip_y0 || y >= clip_y1 {
+                return;
             }
+            let index = (y as u32 * width + x as u32) as usize;
+            let old = buffer[index];
+            let old_r = ((old >> 16) & 0xff) as f32;
+            let old_g = ((old >> 8) & 0xff) as f32;
+            let old_b = (old & 0xff) as f32;
+            let inv = 1.0 - cov;
+            let r = (color[0] as f32 * cov + old_r * inv)
+                .round()
+                .clamp(0.0, 255.0) as u32;
+            let g = (color[1] as f32 * cov + old_g * inv)
+                .round()
+                .clamp(0.0, 255.0) as u32;
+            let b = (color[2] as f32 * cov + old_b * inv)
+                .round()
+                .clamp(0.0, 255.0) as u32;
+            buffer[index] = (r << 16) | (g << 8) | b;
         });
     }
 
@@ -1202,8 +1217,8 @@ mod tests {
         let (width, height) = (200u32, 120u32);
         let mut buffer = vec![0u32; (width * height) as usize];
         let arrows = vec![crate::crop::Arrow::new(
-            (10.0, 20.0),
-            (90.0, 20.0),
+            (10.0, 20.5),
+            (90.0, 20.5),
             100,
             100,
         )];

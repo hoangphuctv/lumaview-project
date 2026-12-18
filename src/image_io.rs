@@ -151,12 +151,25 @@ impl App {
                 crate::crop::arrow_thickness(&arrow),
                 width,
                 height,
-                |x, y| {
+                |x, y, cov| {
+                    let cov = cov.clamp(0.0, 1.0);
+                    if cov <= 0.0 {
+                        return;
+                    }
                     let index = ((y as u32 * width + x as u32) * 4) as usize;
-                    raw[index] = color[0];
-                    raw[index + 1] = color[1];
-                    raw[index + 2] = color[2];
-                    raw[index + 3] = 255;
+                    let old_alpha = raw[index + 3] as f32 / 255.0;
+                    let out_alpha = cov + old_alpha * (1.0 - cov);
+                    if out_alpha <= 0.0 {
+                        return;
+                    }
+                    let dst_weight = old_alpha * (1.0 - cov);
+                    for channel in 0..3 {
+                        let src = color[channel] as f32 * cov;
+                        let dst = raw[index + channel] as f32 * dst_weight;
+                        raw[index + channel] =
+                            ((src + dst) / out_alpha).round().clamp(0.0, 255.0) as u8;
+                    }
+                    raw[index + 3] = (out_alpha * 255.0).round().clamp(0.0, 255.0) as u8;
                 },
             );
         }
@@ -805,7 +818,7 @@ mod tests {
         app.image_index = 0;
         app.image = Some(Arc::new(white));
         app.arrow_active = true;
-        app.arrows = vec![crate::crop::Arrow::new((4.0, 16.0), (28.0, 16.0), 32, 32)];
+        app.arrows = vec![crate::crop::Arrow::new((4.0, 16.5), (28.0, 16.5), 32, 32)];
         app.save_arrow_image();
 
         let output = dir.join("photo_arrow.png");
@@ -828,7 +841,7 @@ mod tests {
         second.image = Some(Arc::new(image::DynamicImage::ImageRgba8(
             image::RgbaImage::from_pixel(32, 32, image::Rgba([255, 255, 255, 255])),
         )));
-        second.arrows = vec![crate::crop::Arrow::new((4.0, 16.0), (28.0, 16.0), 32, 32)];
+        second.arrows = vec![crate::crop::Arrow::new((4.0, 16.5), (28.0, 16.5), 32, 32)];
         second.save_arrow_image();
         assert!(dir.join("photo_arrow-2.png").exists());
 
