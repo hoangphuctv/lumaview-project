@@ -35,7 +35,7 @@ Hỗ trợ:
 - Fullscreen
 - Tự xoay ảnh đúng chiều theo thẻ EXIF Orientation (ảnh chụp từ điện thoại)
 - Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
-- Tự kiểm tra bản cập nhật từ GitHub Releases khi khởi động; nhấn `U` để tải và cài bản mới
+- Tự kiểm tra bản cập nhật từ GitHub Releases khi khởi động; nhấn `U` để kiểm tra lại ngay và tải/cài bản mới khi có
 - Ảnh hỏng hoặc không thể đọc được hiển thị lỗi trên tiêu đề thay vì làm ứng dụng crash
 
 Phím tắt:
@@ -58,7 +58,7 @@ Phím tắt:
 - `C`: bật/tắt Instant Crop; mặc định resize khung tự do, kéo cạnh/góc để resize, kéo bên trong để di chuyển; `1` / `2` / `3` / `F`: chọn tỷ lệ crop (nhấn khi chưa crop cũng tự bật crop); `Enter`: lưu crop thành file mới; `Esc`: hủy crop; toast hiển thị hướng dẫn khi bắt đầu crop
 - `A`: bật/tắt Arrow Drawing; kéo chuột để vẽ mũi tên, kéo đầu/thân mũi tên để chỉnh; `Delete` / `Backspace`: xóa mũi tên đang chọn; `Ctrl/Cmd+Z`: hoàn tác mũi tên gần nhất; `Enter`: lưu ảnh đã vẽ mũi tên thành file PNG mới; `Esc`: hủy
 - Khi picker bật, click chuột trái hoặc `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
-- `U`: tải và cài bản cập nhật khi có bản mới
+- `U`: kiểm tra lại bản cập nhật ngay; nếu đã phát hiện bản mới thì tải và cài, nếu chưa có thì kiểm tra lại GitHub (có bản mới sẽ hiện thông báo, nhấn `U` lần nữa để cài)
 
 Công nghệ chính:
 - Rust

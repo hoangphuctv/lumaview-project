@@ -191,6 +191,18 @@ fn open_in_browser(url: &str) -> Result<(), String> {
 
 impl App {
     pub(crate) fn start_update_check(&mut self) {
+        self.spawn_update_check(false);
+    }
+
+    pub(crate) fn force_update_check(&mut self) {
+        self.spawn_update_check(true);
+    }
+
+    fn spawn_update_check(&mut self, manual: bool) {
+        if manual {
+            self.manual_update_check = true;
+            self.show_toast("Checking for updates...");
+        }
         if self.update_rx.is_some() {
             return;
         }
@@ -212,10 +224,12 @@ impl App {
             Err(mpsc::TryRecvError::Empty) => return,
             Err(mpsc::TryRecvError::Disconnected) => {
                 self.update_rx = None;
+                self.manual_update_check = false;
                 return;
             }
         };
         self.update_rx = None;
+        let manual = std::mem::take(&mut self.manual_update_check);
 
         match result {
             CheckResult::Available(info) => {
@@ -225,10 +239,13 @@ impl App {
                         info.version, info.release_url
                     ));
                 }
-                self.update_notice = Some(format!("Update v{} ready - press U", info.version));
+                let notice = format!("Update v{} ready - press U", info.version);
+                self.update_notice = Some(notice.clone());
                 self.update_info = Some(info);
                 self.update_window_title();
-                if let Some(window) = self.window {
+                if manual {
+                    self.show_toast(notice);
+                } else if let Some(window) = self.window {
                     window.request_redraw();
                 }
             }
@@ -238,10 +255,16 @@ impl App {
                         "[DEBUG] update check: up to date (v{CURRENT_VERSION})"
                     ));
                 }
+                if manual {
+                    self.show_toast(format!("Up to date (v{CURRENT_VERSION})"));
+                }
             }
             CheckResult::Failed(error) => {
                 if self.verbose {
                     debug_log(format!("[DEBUG] update check failed: {error}"));
+                }
+                if manual {
+                    self.show_toast(format!("Update check failed: {error}"));
                 }
             }
         }
@@ -289,6 +312,93 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_check_reports_up_to_date() {
+        let mut app = App::new();
+        let (tx, rx) = mpsc::channel();
+        app.update_rx = Some(rx);
+        app.manual_update_check = true;
+        tx.send(CheckResult::UpToDate).unwrap();
+
+        app.poll_update();
+
+        assert!(app.update_rx.is_none());
+        assert!(!app.manual_update_check);
+        let expected = format!("Up to date (v{CURRENT_VERSION})");
+        assert_eq!(app.active_toast(), Some(expected.as_str()));
+    }
+
+    #[test]
+    fn automatic_check_stays_silent_when_up_to_date() {
+        let mut app = App::new();
+        let (tx, rx) = mpsc::channel();
+        app.update_rx = Some(rx);
+        tx.send(CheckResult::UpToDate).unwrap();
+
+        app.poll_update();
+
+        assert!(app.update_rx.is_none());
+        assert_eq!(app.active_toast(), None);
+    }
+
+    #[test]
+    fn manual_check_advertises_available_update() {
+        let mut app = App::new();
+        let (tx, rx) = mpsc::channel();
+        app.update_rx = Some(rx);
+        app.manual_update_check = true;
+        tx.send(CheckResult::Available(UpdateInfo {
+            version: "9.9.9".to_string(),
+            release_url: "https://example.test/release".to_string(),
+            asset_url: None,
+            asset_name: None,
+            digest: None,
+        }))
+        .unwrap();
+
+        app.poll_update();
+
+        assert_eq!(
+            app.update_notice.as_deref(),
+            Some("Update v9.9.9 ready - press U")
+        );
+        assert_eq!(
+            app.update_info.as_ref().map(|info| info.version.as_str()),
+            Some("9.9.9")
+        );
+        assert_eq!(app.active_toast(), Some("Update v9.9.9 ready - press U"));
+    }
+
+    #[test]
+    fn manual_check_reports_failure() {
+        let mut app = App::new();
+        let (tx, rx) = mpsc::channel();
+        app.update_rx = Some(rx);
+        app.manual_update_check = true;
+        tx.send(CheckResult::Failed("network down".to_string()))
+            .unwrap();
+
+        app.poll_update();
+
+        assert_eq!(
+            app.active_toast(),
+            Some("Update check failed: network down")
+        );
+    }
+
+    #[test]
+    fn force_check_marks_inflight_check_manual() {
+        let mut app = App::new();
+        let (_tx, rx) = mpsc::channel();
+        app.update_rx = Some(rx);
+
+        app.force_update_check();
+
+        assert!(app.manual_update_check);
+        assert!(app.update_rx.is_some());
+        assert_eq!(app.active_toast(), Some("Checking for updates..."));
+    }
 
     #[test]
     fn parses_versions_with_v_prefix() {

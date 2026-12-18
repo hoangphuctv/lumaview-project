@@ -661,8 +661,12 @@ impl App {
             ));
         }
 
-        if code == KeyCode::KeyU && self.update_info.is_some() {
-            self.apply_update(event_loop);
+        if code == KeyCode::KeyU {
+            if self.update_info.is_some() {
+                self.apply_update(event_loop);
+            } else {
+                self.force_update_check();
+            }
             return;
         }
 
