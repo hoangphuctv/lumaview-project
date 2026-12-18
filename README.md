@@ -66,3 +66,7 @@ Công nghệ chính:
 - softbuffer
 - image
 - kamadak-exif
+
+Build macOS DMG:
+- Local build: `./build-macos.sh` (DMG nằm trong `dist/`)
+- Build từ tag mới nhất và upload lên GitHub release của tag đó: `./build-macos.sh release`
