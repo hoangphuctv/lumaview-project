@@ -23,7 +23,7 @@ Hỗ trợ:
 - `R` / `L`: xoay ảnh 90° theo chiều kim đồng hồ / ngược chiều kim đồng hồ
 - `S`: lưu bản xoay thành ảnh PNG mới trong cùng thư mục
 - `E`: xuất bản sao đã xoá metadata (GPS, thiết bị, thời gian chụp) mà không re-encode, giữ nguyên chất lượng ảnh
-- `Delete` / `Backspace`: xoá ảnh hiện tại an toàn (chuyển vào thư mục `.lumaview-trash` cùng thư mục, không re-encode)
+- `Delete` / `Backspace`: xoá ảnh hiện tại an toàn (chuyển vào thùng rác của hệ điều hành: Trash trên macOS, Recycle Bin trên Windows, thùng rác freedesktop trên Linux; không re-encode)
 - `Ctrl/Cmd+Z`: hoàn tác thao tác xoá gần nhất, khôi phục file và vị trí cũ
 - Thanh công cụ nổi ở dưới màn hình: bấm chuột để chuyển ảnh trước/sau, zoom, fit, xoay, crop, arrow (khi bật sẽ có sub-toolbar phía trên để chọn Arrow / Rect), color picker, thông tin, gallery, xoá an toàn; nút đang bật được tô xanh
 - Kéo chuột để di chuyển ảnh khi đã zoom
@@ -54,7 +54,7 @@ Phím tắt:
 - Kéo chuột: pan ảnh khi zoom
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh
 - `P`: bật/tắt Quick Color Picker
-- `Delete` / `Backspace`: xoá ảnh hiện tại vào `.lumaview-trash`; `Ctrl/Cmd+Z`: hoàn tác
+- `Delete` / `Backspace`: xoá ảnh hiện tại vào thùng rác hệ thống; `Ctrl/Cmd+Z`: hoàn tác
 - `C`: bật/tắt Instant Crop; mặc định resize khung tự do, kéo cạnh/góc để resize, kéo bên trong để di chuyển; `1` / `2` / `3` / `F`: chọn tỷ lệ crop (nhấn khi chưa crop cũng tự bật crop); `Enter`: lưu crop thành file mới; `Esc`: hủy crop; toast hiển thị hướng dẫn khi bắt đầu crop
 - `A`: bật/tắt chế độ vẽ (Arrow / Rect); dùng sub-toolbar phía trên thanh công cụ để đổi giữa mũi tên và hình chữ nhật; kéo chuột để vẽ, kéo đầu/thân mũi tên hoặc cạnh/góc/thân hình chữ nhật để chỉnh; `Delete` / `Backspace`: xóa hình đang chọn; `Ctrl/Cmd+Z`: hoàn tác hình gần nhất; `Enter`: lưu ảnh đã vẽ thành file PNG mới; `Esc`: hủy
 - Khi picker bật, click chuột trái hoặc `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX

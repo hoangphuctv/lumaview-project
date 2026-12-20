@@ -1,79 +1,25 @@
-use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-use crate::{App, debug_log};
-
-pub(crate) const TRASH_DIR: &str = ".lumaview-trash";
+use crate::{App, debug_log, trash};
 
 /// One safe-delete operation kept on the undo stack.
 #[derive(Debug, Clone)]
 pub(crate) struct TrashedEntry {
-    pub(crate) original: PathBuf,
-    pub(crate) trash_path: PathBuf,
+    pub(crate) trashed: trash::TrashedFile,
     pub(crate) index: usize,
-}
-
-/// Picks a non-existing destination inside `trash_dir`, appending `-2`, `-3`, ...
-/// before the extension when a file with the same name is already there.
-pub(crate) fn unique_trash_path(trash_dir: &Path, file_name: &OsStr) -> PathBuf {
-    let candidate = trash_dir.join(file_name);
-    if !candidate.exists() {
-        return candidate;
-    }
-
-    let stem = Path::new(file_name)
-        .file_stem()
-        .and_then(|name| name.to_str())
-        .unwrap_or("image");
-    let ext = Path::new(file_name)
-        .extension()
-        .and_then(|ext| ext.to_str());
-
-    let mut counter = 2;
-    loop {
-        let name = match ext {
-            Some(ext) => format!("{stem}-{counter}.{ext}"),
-            None => format!("{stem}-{counter}"),
-        };
-        let candidate = trash_dir.join(name);
-        if !candidate.exists() {
-            return candidate;
-        }
-        counter += 1;
-    }
-}
-
-/// Moves `path` into a hidden `.lumaview-trash` folder next to it.
-/// Same-directory rename is atomic and does not re-encode or copy pixels.
-pub(crate) fn move_to_trash(path: &Path) -> std::io::Result<PathBuf> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let file_name = path.file_name().ok_or_else(|| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, "path has no file name")
-    })?;
-
-    // The trash folder lives next to the file, so the move stays on the same
-    // volume and never blocks on a cross-device copy of a large image.
-    let trash_dir = parent.join(TRASH_DIR);
-    std::fs::create_dir_all(&trash_dir)?;
-    let destination = unique_trash_path(&trash_dir, file_name);
-    std::fs::rename(path, &destination)?;
-    Ok(destination)
 }
 
 /// Restores a trashed file, refusing to overwrite anything recreated at the
 /// original path in the meantime.
 pub(crate) fn restore_from_trash(entry: &TrashedEntry) -> std::io::Result<()> {
-    if entry.original.exists() {
+    if entry.trashed.original.exists() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::AlreadyExists,
             "original path already exists",
         ));
     }
-    if let Some(parent) = entry.original.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    std::fs::rename(&entry.trash_path, &entry.original)
+    trash::restore(&entry.trashed)
 }
 
 impl App {
@@ -90,8 +36,8 @@ impl App {
         let index = self.image_index;
         let started = Instant::now();
 
-        let trash_path = match move_to_trash(&path) {
-            Ok(trash_path) => trash_path,
+        let trashed = match trash::move_to_trash(&path) {
+            Ok(trashed) => trashed,
             Err(error) => {
                 self.show_toast(format!("Delete failed: {error}"));
                 self.update_window_title();
@@ -113,11 +59,7 @@ impl App {
         self.recent_images.retain(|recent| recent != &key);
 
         self.images.remove(index);
-        self.triage_undo.push(TrashedEntry {
-            original: path.clone(),
-            trash_path,
-            index,
-        });
+        self.triage_undo.push(TrashedEntry { trashed, index });
 
         let name = path
             .file_name()
@@ -184,7 +126,7 @@ impl App {
             return;
         }
 
-        let restored = entry.original.clone();
+        let restored = entry.trashed.original.clone();
         let index = entry.index.min(self.images.len());
         self.images.insert(index, restored.clone());
         self.image_index = index;
@@ -247,27 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn unique_trash_path_avoids_collisions() {
-        let dir = unique_dir("unique");
-        std::fs::write(dir.join("a.jpg"), b"1").unwrap();
-        assert_eq!(
-            unique_trash_path(&dir, OsStr::new("a.jpg")),
-            dir.join("a-2.jpg")
-        );
-        std::fs::write(dir.join("a-2.jpg"), b"2").unwrap();
-        assert_eq!(
-            unique_trash_path(&dir, OsStr::new("a.jpg")),
-            dir.join("a-3.jpg")
-        );
-        assert_eq!(
-            unique_trash_path(&dir, OsStr::new("b.jpg")),
-            dir.join("b.jpg")
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn delete_moves_to_trash_and_selects_next() {
+    fn delete_uses_system_trash_and_selects_next() {
         let dir = unique_dir("delete");
         let first = dir.join("a.png");
         let second = dir.join("b.png");
@@ -282,11 +204,16 @@ mod tests {
         app.delete_current_image();
 
         assert!(!first.exists());
-        assert!(dir.join(TRASH_DIR).join("a.png").exists());
+        // Delete must not create a private trash folder next to the image.
+        assert!(!dir.join(".lumaview-trash").exists());
         assert_eq!(app.images, vec![second.clone()]);
         assert_eq!(app.image_index, 0);
         assert_eq!(app.triage_undo.len(), 1);
         assert!(app.status_notice.as_deref().unwrap().contains("undo"));
+
+        // Undo also clears the system trash entry the test just created.
+        app.undo_triage();
+        assert!(first.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -365,6 +292,11 @@ mod tests {
                 .unwrap()
                 .contains("Undo failed")
         );
+
+        // Cleanup: drop the recreated file so undo can restore the original.
+        std::fs::remove_file(&source).unwrap();
+        app.undo_triage();
+        assert!(source.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

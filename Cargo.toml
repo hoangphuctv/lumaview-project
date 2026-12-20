@@ -22,3 +22,9 @@ winres = "0.1.12"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSError", "NSFileManager", "NSString", "NSURL"] }
+
+# macOS trashes through NSFileManager directly, so the cross-platform helper is
+# only needed on Windows and Linux.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+trash = "5.4.2"

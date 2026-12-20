@@ -97,6 +97,7 @@ mod renderer;
 mod scale;
 mod toast;
 mod toolbar;
+mod trash;
 mod triage;
 mod updater;
 mod view;
