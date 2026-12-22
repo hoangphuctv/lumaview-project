@@ -92,6 +92,8 @@ impl App {
             &self.arrows,
             self.selected_arrow,
             toolbar_state,
+            self.update_info.is_some(),
+            self.update_hover,
             toast_text.as_deref(),
             self.verbose,
         );
@@ -265,6 +267,16 @@ impl App {
             }
         }
 
+        if self.update_info.is_some() {
+            draw_update_button(
+                &mut buffer,
+                size.width,
+                size.height,
+                scale,
+                self.update_hover,
+            );
+        }
+
         draw_toast(
             &mut buffer,
             size.width,
@@ -421,6 +433,8 @@ fn render_image(
     arrows: &[crate::crop::Arrow],
     selected_arrow: Option<usize>,
     toolbar_state: ToolbarState,
+    update_available: bool,
+    update_hovered: bool,
     toast_text: Option<&str>,
     verbose: bool,
 ) {
@@ -663,6 +677,15 @@ fn render_image(
         scale_factor,
         toolbar_state,
     );
+    if update_available {
+        draw_update_button(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale_factor,
+            update_hovered,
+        );
+    }
     draw_toast(
         &mut buffer,
         size.width,
@@ -1031,15 +1054,71 @@ fn draw_toolbar_icon(
     color: u32,
 ) {
     const ICON_SIZE: f32 = 16.0;
-    const STROKE_WIDTH: f32 = 1.5;
 
     let scale = scale as f32;
     let origin_x = button_x as f32 + (button_width as f32 - ICON_SIZE * scale) / 2.0;
     let origin_y = button_y as f32 + 2.0 * scale;
+    let shapes = toolbar_icon(action);
+    draw_icon_shapes(
+        buffer, width, height, &shapes, origin_x, origin_y, scale, color,
+    );
+}
+
+fn draw_update_button(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    hovered: bool,
+) {
+    const ICON_SIZE: f32 = 16.0;
+
+    let Some((x, y, button_width, button_height)) =
+        crate::updater::update_button_rect(width, height, scale_factor)
+    else {
+        return;
+    };
+    let background = if hovered { 0x5aa0f2 } else { 0x4a90e2 };
+    draw_rect(
+        buffer,
+        width,
+        height,
+        x,
+        y,
+        button_width,
+        button_height,
+        background,
+    );
+
+    let scale = scale_factor.clamp(1.0, 2.0) as f32;
+    let origin_x = x as f32 + (button_width as f32 - ICON_SIZE * scale) / 2.0;
+    let origin_y = y as f32 + (button_height as f32 - ICON_SIZE * scale) / 2.0;
+    let shapes = [
+        icon_path(&[(8.0, 2.5), (8.0, 10.0)], false),
+        icon_path(&[(5.0, 7.2), (8.0, 10.2), (11.0, 7.2)], false),
+        icon_path(&[(3.0, 11.5), (3.0, 13.5), (13.0, 13.5), (13.0, 11.5)], false),
+    ];
+    draw_icon_shapes(
+        buffer, width, height, &shapes, origin_x, origin_y, scale, 0xffffff,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_icon_shapes(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    shapes: &[IconShape],
+    origin_x: f32,
+    origin_y: f32,
+    scale: f32,
+    color: u32,
+) {
+    const ICON_SIZE: f32 = 16.0;
+    const STROKE_WIDTH: f32 = 1.5;
+
     let half_stroke = STROKE_WIDTH * 0.5;
     let pixel_size = 1.0 / scale;
-    let shapes = toolbar_icon(action);
-
     let x_start = (origin_x.floor() as i64 - 1).max(0);
     let y_start = (origin_y.floor() as i64 - 1).max(0);
     let x_end = ((origin_x + ICON_SIZE * scale).ceil() as i64 + 1).min(width as i64);
@@ -1052,7 +1131,7 @@ fn draw_toolbar_icon(
             let sample_x = (px as f32 + 0.5 - origin_x) / scale;
             let sample_y = (py as f32 + 0.5 - origin_y) / scale;
             let mut coverage = 0.0f32;
-            for shape in &shapes {
+            for shape in shapes {
                 coverage = coverage.max(icon_coverage(
                     shape,
                     sample_x,
@@ -1477,6 +1556,27 @@ mod tests {
         );
         assert!(buffer.contains(&0x4a90e2), "accent bar");
         assert!(buffer.contains(&0x181818), "panel");
+    }
+
+    #[test]
+    fn update_button_draws_accent_square_with_download_icon() {
+        use super::draw_update_button;
+
+        let (width, height) = (800u32, 600u32);
+        let mut buffer = vec![0x202020u32; (width * height) as usize];
+        draw_update_button(&mut buffer, width, height, 1.0, false);
+
+        assert!(buffer.contains(&0x4a90e2), "update button background");
+        let (x, y, w, h) = crate::updater::update_button_rect(width, height, 1.0).unwrap();
+        let button = &buffer[((y as u32 * width + x as u32) as usize)
+            ..(((y + h as i64) as u32 * width + (x + w as i64) as u32) as usize)];
+        assert!(
+            button
+                .iter()
+                .any(|&pixel| pixel >> 16 & 0xff > 0xf0 && pixel >> 8 & 0xff > 0xf0),
+            "white icon"
+        );
+        assert_eq!(buffer[0], 0x202020, "outside button untouched");
     }
 
     #[test]

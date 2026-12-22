@@ -190,8 +190,8 @@ struct App {
     preload_pending: HashSet<PathBuf>,
     load_error: Option<String>,
     update_rx: Option<mpsc::Receiver<updater::CheckResult>>,
-    manual_update_check: bool,
     update_info: Option<updater::UpdateInfo>,
+    update_hover: bool,
     update_notice: Option<String>,
     status_notice: Option<String>,
     toast_deadline: Option<Instant>,
@@ -265,8 +265,8 @@ impl App {
             preload_pending: HashSet::new(),
             load_error: None,
             update_rx: None,
-            manual_update_check: false,
             update_info: None,
+            update_hover: false,
             update_notice: None,
             status_notice: None,
             toast_deadline: None,
@@ -587,10 +587,18 @@ impl ApplicationHandler for App {
                 }
 
                 self.update_toolbar_hover();
+                self.update_update_hover();
             }
 
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == winit::event::MouseButton::Left {
+                    if state == winit::event::ElementState::Pressed
+                        && self.update_icon_at(self.cursor_x, self.cursor_y)
+                    {
+                        self.apply_update(event_loop);
+                        return;
+                    }
+
                     if self.gallery_mode {
                         if state == winit::event::ElementState::Pressed
                             && let Some(index) = self.gallery_index_at(self.cursor_x, self.cursor_y)
