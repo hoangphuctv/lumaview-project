@@ -16,11 +16,16 @@ pub(crate) fn strip_metadata(input: &Path, output: &Path, orientation: u32) -> i
         .map(|ext| ext.to_ascii_lowercase());
 
     let mut reader = BufReader::new(File::open(input)?);
-    let mut writer = BufWriter::new(File::create(output)?);
 
     match extension.as_deref() {
-        Some("jpg" | "jpeg") => strip_jpeg(&mut reader, &mut writer, orientation),
-        Some("png") => strip_png(&mut reader, &mut writer),
+        Some("jpg" | "jpeg") => {
+            let mut writer = BufWriter::new(File::create(output)?);
+            strip_jpeg(&mut reader, &mut writer, orientation)
+        }
+        Some("png") => {
+            let mut writer = BufWriter::new(File::create(output)?);
+            strip_png(&mut reader, &mut writer)
+        }
         _ => Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "only JPEG and PNG metadata can be stripped",
@@ -287,6 +292,28 @@ mod tests {
             clean.to_rgba8().into_raw(),
             "pixels must survive metadata stripping"
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unsupported_metadata_strip_leaves_no_output_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_strip_unsupported_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("photo.webp");
+        std::fs::write(&source, b"x").unwrap();
+        let output = dir.join("photo-clean.webp");
+
+        let error = super::strip_metadata(&source, &output, 1).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::Unsupported);
+        assert!(!output.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

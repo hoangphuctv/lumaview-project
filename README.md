@@ -14,7 +14,7 @@ Mục tiêu là cung cấp trải nghiệm xem ảnh đơn giản, phản hồi 
 
 Hỗ trợ:
 - Windows, macOS, Linux
-- JPEG, PNG, BMP, GIF, WebP, TGA
+- JPEG, PNG, BMP, GIF, WebP, TGA, TIFF, SVG/SVGZ, AVIF, HEIC/HEIF
 - Điều hướng ảnh trong cùng thư mục
 - Gallery bằng phím `` ` `` với thumbnail chỉ tải trong vùng hiển thị
 - Zoom bằng phím hoặc chuột
@@ -66,3 +66,5 @@ Công nghệ chính:
 - softbuffer
 - image
 - kamadak-exif
+- resvg
+- heifer
