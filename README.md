@@ -2,6 +2,8 @@
 
 LumaView là trình xem ảnh desktop nhẹ, nhanh và đa nền tảng.
 
+![LumaView preview](assets/preview.png)
+
 ### Image information
 
 The window title always shows the current image's basic information:
