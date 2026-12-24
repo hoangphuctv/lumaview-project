@@ -81,6 +81,8 @@ mod crop;
 mod gallery;
 mod image_io;
 mod input;
+#[cfg(target_os = "macos")]
+mod macos_open;
 mod metadata;
 mod renderer;
 mod scale;
@@ -89,6 +91,11 @@ mod toolbar;
 mod triage;
 mod updater;
 mod view;
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) enum AppEvent {
+    OpenPaths(Vec<PathBuf>),
+}
 
 static DEBUG_LOG: Mutex<Option<std::fs::File>> = Mutex::new(None);
 static DEBUG_STDOUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -193,11 +200,20 @@ struct App {
     crop_rect: Option<(u32, u32, u32, u32)>,
     crop_drag: Option<crop::CropDrag>,
     arrow_active: bool,
+    draw_tool: toolbar::DrawTool,
     arrows: Vec<crop::Arrow>,
     selected_arrow: Option<usize>,
     arrow_drag: Option<crop::ArrowDrag>,
+    rects: Vec<crop::Rect>,
+    selected_rect: Option<usize>,
+    rect_drag: Option<crop::RectDrag>,
     triage_undo: Vec<triage::TrashedEntry>,
     toolbar_hover: Option<toolbar::ToolbarAction>,
+    sub_toolbar_hover: Option<toolbar::DrawTool>,
+    #[cfg(target_os = "macos")]
+    startup_folder: Option<PathBuf>,
+    #[cfg(target_os = "macos")]
+    startup_deadline: Option<Instant>,
 }
 
 impl App {
@@ -267,11 +283,20 @@ impl App {
             crop_rect: None,
             crop_drag: None,
             arrow_active: false,
+            draw_tool: toolbar::DrawTool::Arrow,
             arrows: Vec::new(),
             selected_arrow: None,
             arrow_drag: None,
+            rects: Vec::new(),
+            selected_rect: None,
+            rect_drag: None,
             triage_undo: Vec::new(),
             toolbar_hover: None,
+            sub_toolbar_hover: None,
+            #[cfg(target_os = "macos")]
+            startup_folder: None,
+            #[cfg(target_os = "macos")]
+            startup_deadline: None,
         }
     }
 
@@ -373,9 +398,59 @@ impl App {
         save_config(&config);
         *APP_CONFIG.lock().unwrap() = config;
     }
+
+    fn open_path(&mut self, path: &str) {
+        #[cfg(target_os = "macos")]
+        {
+            self.startup_folder = None;
+            self.startup_deadline = None;
+        }
+
+        let path_obj = std::path::Path::new(path);
+        if path_obj.is_dir() {
+            self.gallery_mode = false;
+            self.build_gallery(path);
+            if let Some(first) = self.images.first().cloned() {
+                self.image_index = 0;
+                self.load_image(first.to_string_lossy().as_ref());
+            }
+        } else {
+            self.gallery_mode = false;
+            self.build_gallery(path);
+            self.image_index = self
+                .images
+                .iter()
+                .position(|image| image == path_obj)
+                .unwrap_or(0);
+            self.load_image(path);
+        }
+
+        self.zoom = 1.0;
+        self.target_zoom = 1.0;
+        self.fit_to_window = true;
+        self.pan_x = 0.0;
+        self.pan_y = 0.0;
+        self.zoom_anchor = None;
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
 }
 
-impl ApplicationHandler for App {
+impl ApplicationHandler<AppEvent> for App {
+    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: AppEvent) {
+        match event {
+            AppEvent::OpenPaths(paths) => {
+                if let Some(path) = paths.into_iter().find(|path| path.exists()) {
+                    let path = path.to_string_lossy().into_owned();
+                    debug_log!("[DEBUG] opening file from OS: {}", path);
+                    self.open_path(&path);
+                }
+            }
+        }
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.poll_preloads();
         self.poll_update();
@@ -394,6 +469,31 @@ impl ApplicationHandler for App {
             }
         }
 
+        #[allow(unused_mut)]
+        let mut startup_deadline = None;
+        #[cfg(target_os = "macos")]
+        if let Some(deadline) = self.startup_deadline {
+            if now >= deadline {
+                self.startup_deadline = None;
+                if let Some(folder) = self.startup_folder.take() {
+                    if self.verbose {
+                        debug_log!("[DEBUG] startup folder: {}", folder.display());
+                    }
+                    if let Some(path) = first_image_in_directory(&folder) {
+                        let path = path.to_string_lossy().into_owned();
+                        self.build_gallery(&path);
+                        self.load_image(&path);
+                        self.update_window_title();
+                        if let Some(window) = self.window {
+                            window.request_redraw();
+                        }
+                    }
+                }
+            } else {
+                startup_deadline = Some(deadline);
+            }
+        }
+
         const ZOOM_EPSILON: f64 = 0.001;
         const ZOOM_SMOOTHING: f64 = 0.28;
 
@@ -409,6 +509,9 @@ impl ApplicationHandler for App {
             if let Some(deadline) = toast_deadline {
                 wake = wake.min(deadline);
             }
+            if let Some(deadline) = startup_deadline {
+                wake = wake.min(deadline);
+            }
             event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
             return;
         }
@@ -418,6 +521,9 @@ impl ApplicationHandler for App {
         self.zoom_anchor = None;
 
         let mut wake = toast_deadline;
+        if let Some(deadline) = startup_deadline {
+            wake = Some(wake.map_or(deadline, |current| current.min(deadline)));
+        }
         if self.gif_frames.len() > 1
             && let Some(next_frame) = self.gif_next_frame
         {
@@ -432,6 +538,8 @@ impl ApplicationHandler for App {
 
         if let Some(deadline) = wake {
             event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
+        } else {
+            event_loop.set_control_flow(ControlFlow::Wait);
         }
     }
 
@@ -461,6 +569,11 @@ impl ApplicationHandler for App {
         self.window = Some(window_ref);
         self.surface = Some(surface);
         self.update_window_title();
+
+        #[cfg(target_os = "macos")]
+        if self.startup_folder.is_some() {
+            self.startup_deadline = Some(Instant::now() + Duration::from_millis(150));
+        }
 
         window.request_redraw();
     }
@@ -499,38 +612,7 @@ impl ApplicationHandler for App {
                 let path_str = path.to_str();
                 if let Some(path) = path_str {
                     debug_log!("[DEBUG] dropped file: {}", path);
-                    self.gallery_mode = false;
-
-                    // Check if it's a directory or a file
-                    let path_obj = std::path::Path::new(path);
-
-                    if path_obj.is_dir() {
-                        // Build gallery from directory
-                        self.build_gallery(path);
-                        // Load first image from the gallery - need to get index after build
-                        self.image_index = 0;
-                    } else {
-                        // Single file - load it
-                        self.build_gallery(path);
-                        self.image_index = self
-                            .images
-                            .iter()
-                            .position(|image| image == path_obj)
-                            .unwrap_or(0);
-                    }
-
-                    self.load_image(path);
-
-                    self.zoom = 1.0;
-                    self.target_zoom = 1.0;
-                    self.fit_to_window = true;
-                    self.pan_x = 0.0;
-                    self.pan_y = 0.0;
-                    self.zoom_anchor = None;
-
-                    if let Some(window) = self.window {
-                        window.request_redraw();
-                    }
+                    self.open_path(path);
                 }
             }
 
@@ -556,7 +638,7 @@ impl ApplicationHandler for App {
                 self.cursor_x = x;
                 self.cursor_y = y;
 
-                if self.arrow_drag.is_some() {
+                if self.arrow_drag.is_some() || self.rect_drag.is_some() {
                     self.update_arrow_drag();
                     if let Some(window) = self.window {
                         window.request_redraw();
@@ -602,6 +684,13 @@ impl ApplicationHandler for App {
                         && let Some(action) = self.toolbar_action_at(self.cursor_x, self.cursor_y)
                     {
                         self.trigger_toolbar_action(action);
+                        return;
+                    }
+
+                    if state == winit::event::ElementState::Pressed
+                        && let Some(tool) = self.sub_toolbar_action_at(self.cursor_x, self.cursor_y)
+                    {
+                        self.select_draw_tool(tool);
                         return;
                     }
 
@@ -675,6 +764,7 @@ fn main() {
                 verbose = true;
                 stdout_log = true;
             }
+            _ if arg.starts_with("-psn_") => {}
             _ if image_path.is_none() => image_path = Some(arg),
             _ => {
                 debug_log!("error: unexpected argument: {arg}");
@@ -693,6 +783,8 @@ fn main() {
     let config = load_config();
     *APP_CONFIG.lock().unwrap() = config.clone();
 
+    #[cfg(target_os = "macos")]
+    let mut startup_folder: Option<PathBuf> = None;
     if image_path.is_none() {
         let home = env::var_os("USERPROFILE")
             .or_else(|| env::var_os("HOME"))
@@ -703,22 +795,40 @@ fn main() {
             .or_else(|| home.map(|home| home.join("Pictures")));
 
         if let Some(pictures) = pictures {
-            image_path =
-                first_image_in_directory(&pictures).map(|path| path.to_string_lossy().into_owned());
-
             if verbose {
                 debug_log!("[DEBUG] startup folder: {}", pictures.display());
+            }
+
+            #[cfg(target_os = "macos")]
+            {
+                // Defer scanning until the event loop has processed any open-file
+                // Apple Event, so "Open With" does not block on the last folder.
+                startup_folder = Some(pictures);
+            }
+
+            #[cfg(not(target_os = "macos"))]
+            {
+                image_path = first_image_in_directory(&pictures)
+                    .map(|path| path.to_string_lossy().into_owned());
             }
         }
     }
 
-    let event_loop = EventLoop::new().expect("failed to create event loop");
+    let event_loop = EventLoop::<AppEvent>::with_user_event()
+        .build()
+        .expect("failed to create event loop");
+    #[cfg(target_os = "macos")]
+    macos_open::install(event_loop.create_proxy());
     let mut app = App::new();
     app.verbose = verbose;
     app.show_info = config.show_info;
     app.zoom = config.default_zoom.clamp(0.05, 20.0);
     app.target_zoom = app.zoom;
     app.fit_to_window = (app.target_zoom - 1.0).abs() < f64::EPSILON;
+    #[cfg(target_os = "macos")]
+    {
+        app.startup_folder = startup_folder;
+    }
 
     if let Some(path) = image_path {
         app.build_gallery(&path);

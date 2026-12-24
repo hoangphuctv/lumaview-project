@@ -19,7 +19,14 @@ pub(crate) enum CropHit {
 }
 
 pub(crate) const ARROW_COLOR: [u8; 3] = [255, 64, 64];
+pub(crate) const RECT_COLOR: [u8; 3] = ARROW_COLOR;
 const ARROW_HEAD_ANGLE: f64 = std::f64::consts::FRAC_PI_6;
+const RECT_MIN_SIZE: f64 = 1.0;
+
+fn default_annotation_scale(image_width: u32, image_height: u32) -> f64 {
+    let min_dim = image_width.min(image_height).max(1) as f64;
+    (min_dim * 0.035).clamp(10.0, 72.0)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArrowHandle {
@@ -42,8 +49,7 @@ impl Arrow {
         image_width: u32,
         image_height: u32,
     ) -> Self {
-        let min_dim = image_width.min(image_height).max(1) as f64;
-        let head_length = (min_dim * 0.035).clamp(10.0, 72.0);
+        let head_length = default_annotation_scale(image_width, image_height);
         Self {
             start,
             end,
@@ -61,6 +67,80 @@ impl Arrow {
 
 pub(crate) fn arrow_thickness(arrow: &Arrow) -> f64 {
     (arrow.head_length * 0.18).clamp(1.5, 12.0)
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Rect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub thickness: f64,
+}
+
+impl Rect {
+    pub(crate) fn new(
+        start: (f64, f64),
+        end: (f64, f64),
+        image_width: u32,
+        image_height: u32,
+    ) -> Self {
+        let thickness =
+            (default_annotation_scale(image_width, image_height) * 0.18).clamp(1.5, 12.0);
+        Self {
+            x: start.0.min(end.0),
+            y: start.1.min(end.1),
+            width: (start.0 - end.0).abs(),
+            height: (start.1 - end.1).abs(),
+            thickness,
+        }
+    }
+
+    pub(crate) fn right(&self) -> f64 {
+        self.x + self.width
+    }
+
+    pub(crate) fn bottom(&self) -> f64 {
+        self.y + self.height
+    }
+}
+
+pub(crate) fn rect_thickness(rect: &Rect) -> f64 {
+    rect.thickness
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RectHandle {
+    TopLeft,
+    Top,
+    TopRight,
+    Right,
+    BottomRight,
+    Bottom,
+    BottomLeft,
+    Left,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RectHit {
+    None,
+    Move,
+    Resize(RectHandle),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RectDragMode {
+    New,
+    Move,
+    Resize(RectHandle),
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct RectDrag {
+    pub mode: RectDragMode,
+    pub index: usize,
+    pub start_image: (f64, f64),
+    pub start_rect: Rect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -619,6 +699,167 @@ pub(crate) fn arrow_hit_at(
     })
 }
 
+/// Hit-tests a rectangle against a point in image coordinates.
+pub(crate) fn rect_hit(rect: &Rect, point: (f64, f64), tolerance: f64) -> RectHit {
+    if rect.width <= 0.0 || rect.height <= 0.0 {
+        return RectHit::None;
+    }
+    let left = rect.x;
+    let top = rect.y;
+    let right = rect.right();
+    let bottom = rect.bottom();
+    let (px, py) = point;
+
+    if px < left - tolerance
+        || px > right + tolerance
+        || py < top - tolerance
+        || py > bottom + tolerance
+    {
+        return RectHit::None;
+    }
+
+    let near_left = (px - left).abs() <= tolerance;
+    let near_right = (px - right).abs() <= tolerance;
+    let near_top = (py - top).abs() <= tolerance;
+    let near_bottom = (py - bottom).abs() <= tolerance;
+
+    match (near_left, near_right, near_top, near_bottom) {
+        (true, _, true, _) => RectHit::Resize(RectHandle::TopLeft),
+        (_, true, true, _) => RectHit::Resize(RectHandle::TopRight),
+        (true, _, _, true) => RectHit::Resize(RectHandle::BottomLeft),
+        (_, true, _, true) => RectHit::Resize(RectHandle::BottomRight),
+        (true, _, _, _) => RectHit::Resize(RectHandle::Left),
+        (_, true, _, _) => RectHit::Resize(RectHandle::Right),
+        (_, _, true, _) => RectHit::Resize(RectHandle::Top),
+        (_, _, _, true) => RectHit::Resize(RectHandle::Bottom),
+        _ if px >= left && px <= right && py >= top && py <= bottom => RectHit::Move,
+        _ => RectHit::None,
+    }
+}
+
+/// Finds the topmost rectangle under a point in image coordinates.
+pub(crate) fn rect_hit_at(
+    rects: &[Rect],
+    point: (f64, f64),
+    tolerance: f64,
+) -> Option<(usize, RectHit)> {
+    rects.iter().enumerate().rev().find_map(|(index, rect)| {
+        let hit = rect_hit(rect, point, tolerance + rect_thickness(rect) / 2.0);
+        (hit != RectHit::None).then_some((index, hit))
+    })
+}
+
+/// Clamps a rectangle so its whole outline stays inside image bounds.
+pub(crate) fn clamp_rect(rect: &Rect, bounds_w: u32, bounds_h: u32) -> Rect {
+    let max_w = bounds_w as f64;
+    let max_h = bounds_h as f64;
+    let width = rect.width.clamp(0.0, max_w);
+    let height = rect.height.clamp(0.0, max_h);
+    Rect {
+        x: rect.x.clamp(0.0, (max_w - width).max(0.0)),
+        y: rect.y.clamp(0.0, (max_h - height).max(0.0)),
+        width,
+        height,
+        thickness: rect.thickness,
+    }
+}
+
+/// Moves a rectangle by a delta in image coordinates.
+pub(crate) fn moved_rect(rect: &Rect, dx: f64, dy: f64) -> Rect {
+    Rect {
+        x: rect.x + dx,
+        y: rect.y + dy,
+        ..*rect
+    }
+}
+
+/// Clamps a move delta so the whole rectangle stays inside the image.
+pub(crate) fn constrain_rect_move(
+    rect: &Rect,
+    dx: f64,
+    dy: f64,
+    bounds_w: u32,
+    bounds_h: u32,
+) -> (f64, f64) {
+    let max_x = (bounds_w as f64 - rect.width).max(0.0);
+    let max_y = (bounds_h as f64 - rect.height).max(0.0);
+    let low_dx = -rect.x;
+    let high_dx = (max_x - rect.x).max(low_dx);
+    let low_dy = -rect.y;
+    let high_dy = (max_y - rect.y).max(low_dy);
+    (dx.clamp(low_dx, high_dx), dy.clamp(low_dy, high_dy))
+}
+
+/// Resizes a rectangle by moving one edge or corner handle.
+pub(crate) fn resized_rect(
+    rect: &Rect,
+    handle: RectHandle,
+    pointer: (f64, f64),
+    bounds_w: u32,
+    bounds_h: u32,
+) -> Rect {
+    if bounds_w == 0 || bounds_h == 0 {
+        return *rect;
+    }
+    let mut left = rect.x;
+    let mut top = rect.y;
+    let mut right = rect.right();
+    let mut bottom = rect.bottom();
+    let min_w = RECT_MIN_SIZE.min(bounds_w as f64).max(1.0);
+    let min_h = RECT_MIN_SIZE.min(bounds_h as f64).max(1.0);
+    let px = pointer.0.clamp(0.0, bounds_w as f64);
+    let py = pointer.1.clamp(0.0, bounds_h as f64);
+
+    if touches_rect_left(handle) {
+        left = px.min(right - min_w).max(0.0);
+    }
+    if touches_rect_right(handle) {
+        right = px.max(left + min_w).min(bounds_w as f64);
+    }
+    if touches_rect_top(handle) {
+        top = py.min(bottom - min_h).max(0.0);
+    }
+    if touches_rect_bottom(handle) {
+        bottom = py.max(top + min_h).min(bounds_h as f64);
+    }
+
+    Rect {
+        x: left,
+        y: top,
+        width: (right - left).max(0.0),
+        height: (bottom - top).max(0.0),
+        thickness: rect.thickness,
+    }
+}
+
+fn touches_rect_left(handle: RectHandle) -> bool {
+    matches!(
+        handle,
+        RectHandle::Left | RectHandle::TopLeft | RectHandle::BottomLeft
+    )
+}
+
+fn touches_rect_right(handle: RectHandle) -> bool {
+    matches!(
+        handle,
+        RectHandle::Right | RectHandle::TopRight | RectHandle::BottomRight
+    )
+}
+
+fn touches_rect_top(handle: RectHandle) -> bool {
+    matches!(
+        handle,
+        RectHandle::Top | RectHandle::TopLeft | RectHandle::TopRight
+    )
+}
+
+fn touches_rect_bottom(handle: RectHandle) -> bool {
+    matches!(
+        handle,
+        RectHandle::Bottom | RectHandle::BottomLeft | RectHandle::BottomRight
+    )
+}
+
 const ARROW_AA_SUBSAMPLES: usize = 8;
 
 /// Fills a polygon with anti-aliasing. Each row is sampled at multiple sub-row
@@ -778,6 +1019,70 @@ pub(crate) fn rasterize_arrow<F: FnMut(i64, i64, f32)>(
             arrow.head_angle,
         );
         rasterize_polygon_aa(&[arrow.end, left, right], bounds_w, bounds_h, put);
+    }
+}
+
+/// Rasterizes a rectangle outline as an anti-aliased stroke. Coordinates are
+/// in the same space as `rect`; `put` receives clipped pixel coordinates with
+/// coverage.
+pub(crate) fn rasterize_rect<F: FnMut(i64, i64, f32)>(
+    rect: &Rect,
+    thickness: f64,
+    bounds_w: u32,
+    bounds_h: u32,
+    mut put: F,
+) {
+    if !thickness.is_finite() || thickness <= 0.0 {
+        return;
+    }
+    if !rect.x.is_finite()
+        || !rect.y.is_finite()
+        || !rect.width.is_finite()
+        || !rect.height.is_finite()
+        || rect.width <= 0.0
+        || rect.height <= 0.0
+    {
+        return;
+    }
+
+    let x0 = rect.x;
+    let y0 = rect.y;
+    let x1 = rect.right();
+    let y1 = rect.bottom();
+    let half = thickness * 0.5;
+
+    let top = [
+        (x0 - half, y0 - half),
+        (x1 + half, y0 - half),
+        (x1 + half, y0 + half),
+        (x0 - half, y0 + half),
+    ];
+    rasterize_polygon_aa(&top, bounds_w, bounds_h, &mut put);
+
+    let bottom = [
+        (x0 - half, y1 - half),
+        (x1 + half, y1 - half),
+        (x1 + half, y1 + half),
+        (x0 - half, y1 + half),
+    ];
+    rasterize_polygon_aa(&bottom, bounds_w, bounds_h, &mut put);
+
+    if y1 - half > y0 + half {
+        let left = [
+            (x0 - half, y0 + half),
+            (x0 + half, y0 + half),
+            (x0 + half, y1 - half),
+            (x0 - half, y1 - half),
+        ];
+        rasterize_polygon_aa(&left, bounds_w, bounds_h, &mut put);
+
+        let right = [
+            (x1 - half, y0 + half),
+            (x1 + half, y0 + half),
+            (x1 + half, y1 - half),
+            (x1 - half, y1 - half),
+        ];
+        rasterize_polygon_aa(&right, bounds_w, bounds_h, &mut put);
     }
 }
 
@@ -969,5 +1274,104 @@ mod tests {
         assert_eq!(coverage[10 * 100 + 20], 0.0, "outside arrow");
         let edge = coverage[48 * 100 + 20];
         assert!(edge > 0.0 && edge < 1.0, "edge is anti-aliased: {edge}");
+    }
+
+    #[test]
+    fn rect_creation_normalizes_corners_and_keeps_thickness() {
+        let rect = Rect::new((80.0, 60.0), (20.0, 10.0), 200, 100);
+        assert_eq!(
+            (rect.x, rect.y, rect.width, rect.height),
+            (20.0, 10.0, 60.0, 50.0)
+        );
+        assert!((rect.thickness - 1.8).abs() < 0.001);
+        assert_eq!(rect.right(), 80.0);
+        assert_eq!(rect.bottom(), 60.0);
+    }
+
+    #[test]
+    fn rect_hit_detects_handles_body_and_outside() {
+        let rect = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 80.0,
+            thickness: 4.0,
+        };
+        assert_eq!(
+            rect_hit(&rect, (10.0, 20.0), 8.0),
+            RectHit::Resize(RectHandle::TopLeft)
+        );
+        assert_eq!(
+            rect_hit(&rect, (110.0, 100.0), 8.0),
+            RectHit::Resize(RectHandle::BottomRight)
+        );
+        assert_eq!(
+            rect_hit(&rect, (60.0, 20.0), 8.0),
+            RectHit::Resize(RectHandle::Top)
+        );
+        assert_eq!(rect_hit(&rect, (60.0, 60.0), 8.0), RectHit::Move);
+        assert_eq!(rect_hit(&rect, (5.0, 5.0), 8.0), RectHit::None);
+        assert_eq!(
+            rect_hit_at(&[rect], (60.0, 60.0), 8.0),
+            Some((0, RectHit::Move))
+        );
+    }
+
+    #[test]
+    fn rect_editing_respects_image_bounds() {
+        let rect = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 50.0,
+            height: 30.0,
+            thickness: 4.0,
+        };
+        let (dx, dy) = constrain_rect_move(&rect, 1000.0, 1000.0, 100, 100);
+        assert_eq!((dx, dy), (40.0, 50.0));
+        let moved = moved_rect(&rect, dx, dy);
+        assert_eq!((moved.x, moved.y), (50.0, 70.0));
+        assert_eq!((moved.width, moved.height), (50.0, 30.0));
+
+        let resized = resized_rect(&rect, RectHandle::BottomRight, (90.0, 80.0), 100, 100);
+        assert_eq!((resized.x, resized.y), (10.0, 20.0));
+        assert_eq!((resized.width, resized.height), (80.0, 60.0));
+        let resized = resized_rect(&rect, RectHandle::Left, (-20.0, 35.0), 100, 100);
+        assert_eq!((resized.x, resized.width), (0.0, 60.0));
+
+        let clamped = clamp_rect(
+            &Rect {
+                x: -5.0,
+                y: 120.0,
+                width: 50.0,
+                height: 30.0,
+                thickness: 4.0,
+            },
+            100,
+            100,
+        );
+        assert_eq!((clamped.x, clamped.y), (0.0, 70.0));
+    }
+
+    #[test]
+    fn rasterize_rect_covers_edges_and_keeps_interior_empty() {
+        let rect = Rect {
+            x: 10.0,
+            y: 20.0,
+            width: 60.0,
+            height: 40.0,
+            thickness: 4.0,
+        };
+        let mut coverage = vec![0.0_f32; 100 * 100];
+        rasterize_rect(&rect, rect.thickness, 100, 100, |x, y, cov| {
+            coverage[y as usize * 100 + x as usize] = cov;
+        });
+        // Top strip: y 18..22, left strip: x 8..12, bottom strip: y 58..62,
+        // right strip: x 68..72. The interior must remain untouched.
+        assert_eq!(coverage[20 * 100 + 40], 1.0, "top edge");
+        assert_eq!(coverage[40 * 100 + 10], 1.0, "left edge");
+        assert_eq!(coverage[60 * 100 + 40], 1.0, "bottom edge");
+        assert_eq!(coverage[40 * 100 + 70], 1.0, "right edge");
+        assert_eq!(coverage[40 * 100 + 40], 0.0, "interior stays empty");
+        assert_eq!(coverage[5 * 100 + 5], 0.0, "outside rectangle");
     }
 }

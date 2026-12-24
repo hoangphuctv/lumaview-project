@@ -27,13 +27,13 @@ Hỗ trợ:
 - `E`: xuất bản sao đã xoá metadata (GPS, thiết bị, thời gian chụp) mà không re-encode, giữ nguyên chất lượng ảnh
 - `Delete` / `Backspace`: xoá ảnh hiện tại an toàn (chuyển vào thư mục `.lumaview-trash` cùng thư mục, không re-encode)
 - `Ctrl/Cmd+Z`: hoàn tác thao tác xoá gần nhất, khôi phục file và vị trí cũ
-- Thanh công cụ nổi ở dưới màn hình: bấm chuột để chuyển ảnh trước/sau, zoom, fit, xoay, crop, arrow, color picker, thông tin, gallery, xoá an toàn; nút đang bật được tô xanh
+- Thanh công cụ nổi ở dưới màn hình: bấm chuột để chuyển ảnh trước/sau, zoom, fit, xoay, crop, arrow (khi bật sẽ có sub-toolbar phía trên để chọn Arrow / Rect), color picker, thông tin, gallery, xoá an toàn; nút đang bật được tô xanh
 - Kéo chuột để di chuyển ảnh khi đã zoom
 - `Ctrl/Cmd+C`: sao chép ảnh vào clipboard
 - `Ctrl/Cmd+V`: dán ảnh từ clipboard thành ảnh mới
 - Quick Color Picker: nhấn `P`, đưa con trỏ lên ảnh để xem HEX/RGB; click chuột trái để sao chép mã HEX (hoặc `Ctrl/Cmd+Shift+C`)
 - Instant Crop: nhấn `C`, kéo chọn vùng hoặc kéo cạnh/góc để chỉnh khung tự do, kéo bên trong để di chuyển; `1` = 1:1, `2` = 4:3, `3` = 16:9, `F` = tự do; `Enter` lưu bản PNG mới, thêm vào danh sách và mở ngay, `Esc` hủy (không ghi đè ảnh gốc)
-- Arrow Drawing: nhấn `A`, kéo chuột trên ảnh để vẽ mũi tên; kéo đầu hoặc thân mũi tên để chỉnh; `Delete` / `Backspace` xóa mũi tên đang chọn, `Ctrl/Cmd+Z` hoàn tác mũi tên gần nhất; `Enter` lưu bản PNG mới đã vẽ mũi tên, thêm vào danh sách và mở ngay, `Esc` hủy (không ghi đè ảnh gốc)
+- Arrow / Rect Drawing: nhấn `A`, kéo chuột trên ảnh để vẽ mũi tên hoặc hình chữ nhật (chọn công cụ ở sub-toolbar phía trên thanh công cụ); kéo đầu/thân mũi tên hoặc cạnh/góc/thân hình chữ nhật để chỉnh; `Delete` / `Backspace` xóa hình đang chọn, `Ctrl/Cmd+Z` hoàn tác hình gần nhất; `Enter` lưu bản PNG mới đã vẽ, thêm vào danh sách và mở ngay, `Esc` hủy (không ghi đè ảnh gốc)
 - Fullscreen
 - Tự xoay ảnh đúng chiều theo thẻ EXIF Orientation (ảnh chụp từ điện thoại)
 - Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
@@ -58,7 +58,7 @@ Phím tắt:
 - `P`: bật/tắt Quick Color Picker
 - `Delete` / `Backspace`: xoá ảnh hiện tại vào `.lumaview-trash`; `Ctrl/Cmd+Z`: hoàn tác
 - `C`: bật/tắt Instant Crop; mặc định resize khung tự do, kéo cạnh/góc để resize, kéo bên trong để di chuyển; `1` / `2` / `3` / `F`: chọn tỷ lệ crop (nhấn khi chưa crop cũng tự bật crop); `Enter`: lưu crop thành file mới; `Esc`: hủy crop; toast hiển thị hướng dẫn khi bắt đầu crop
-- `A`: bật/tắt Arrow Drawing; kéo chuột để vẽ mũi tên, kéo đầu/thân mũi tên để chỉnh; `Delete` / `Backspace`: xóa mũi tên đang chọn; `Ctrl/Cmd+Z`: hoàn tác mũi tên gần nhất; `Enter`: lưu ảnh đã vẽ mũi tên thành file PNG mới; `Esc`: hủy
+- `A`: bật/tắt chế độ vẽ (Arrow / Rect); dùng sub-toolbar phía trên thanh công cụ để đổi giữa mũi tên và hình chữ nhật; kéo chuột để vẽ, kéo đầu/thân mũi tên hoặc cạnh/góc/thân hình chữ nhật để chỉnh; `Delete` / `Backspace`: xóa hình đang chọn; `Ctrl/Cmd+Z`: hoàn tác hình gần nhất; `Enter`: lưu ảnh đã vẽ thành file PNG mới; `Esc`: hủy
 - Khi picker bật, click chuột trái hoặc `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
 - `U`: tải và cài bản cập nhật khi nút cập nhật đang hiển thị (giống bấm nút cập nhật ở góc trên bên phải)
 
