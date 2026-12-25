@@ -1,6 +1,6 @@
 [package]
 name = "lumaview"
-version = "0.1.20"
+version = "0.1.22"
 edition = "2024"
 
 [dependencies]
@@ -9,7 +9,9 @@ arboard = "3"
 dirs = "5.0"
 winit = "0.30"
 softbuffer = "0.4"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "gif", "webp", "tga"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "bmp", "gif", "webp", "tga", "tiff"] }
+resvg = { version = "0.51", default-features = false, features = ["system-fonts", "memmap-fonts", "raster-images", "svgz"] }
+heifer = { version = "1.9", default-features = false, features = ["heic", "avif", "unci-compression"] }
 kamadak-exif = "0.6"
 serde = { version = "1.0", features = ["derive"] }
 once_cell = "1.18"

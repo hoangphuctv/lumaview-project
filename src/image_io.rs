@@ -10,6 +10,120 @@ use std::{
 
 use crate::{App, debug_log};
 
+const SUPPORTED_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "png", "bmp", "gif", "webp", "tga", "tif", "tiff", "svg", "svgz", "avif",
+    "heic", "heif",
+];
+
+/// Rasterized SVGs are capped so huge vector files cannot exhaust memory.
+const SVG_MAX_DIMENSION: u32 = 2048;
+
+/// Checks a file extension against every format LumaView can decode.
+pub(crate) fn is_supported_image_path(path: &Path) -> bool {
+    has_extension(path, SUPPORTED_EXTENSIONS)
+}
+
+fn has_extension(path: &Path, extensions: &[&str]) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            extensions
+                .iter()
+                .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+        })
+}
+
+/// Decodes an image with EXIF orientation applied, regardless of where it is used.
+pub(crate) fn decode_image_file(path: &Path) -> Result<image::DynamicImage, String> {
+    decode_image_file_with_svg_limit(path, SVG_MAX_DIMENSION)
+}
+
+/// Like [`decode_image_file`], but renders SVGs at most `svg_max_dimension` pixels on a side.
+pub(crate) fn decode_image_file_with_svg_limit(
+    path: &Path,
+    svg_max_dimension: u32,
+) -> Result<image::DynamicImage, String> {
+    if has_extension(path, &["svg", "svgz"]) {
+        return decode_svg(path, svg_max_dimension);
+    }
+    if has_extension(path, &["avif", "heic", "heif"]) {
+        return decode_heif(path);
+    }
+
+    let image = image::ImageReader::open(path)
+        .map_err(|error| error.to_string())?
+        .decode()
+        .map_err(|error| error.to_string())?;
+    Ok(apply_orientation(image, read_orientation(path)))
+}
+
+fn decode_heif(path: &Path) -> Result<image::DynamicImage, String> {
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    // HEIF/AVIF store display transforms in the container and heifer applies them;
+    // applying EXIF orientation on top would rotate already-upright pixels.
+    let decoded = heifer::decode_srgb_rgba8(&bytes, &heifer::Options::default())
+        .map_err(|error| error.to_string())?;
+    let buffer = image::RgbaImage::from_raw(decoded.width, decoded.height, decoded.data)
+        .ok_or_else(|| "decoded image has invalid dimensions".to_string())?;
+    Ok(image::DynamicImage::ImageRgba8(buffer))
+}
+
+fn decode_svg(path: &Path, max_dimension: u32) -> Result<image::DynamicImage, String> {
+    let data = std::fs::read(path).map_err(|error| error.to_string())?;
+    let options = resvg::usvg::Options {
+        resources_dir: path.parent().map(Path::to_path_buf),
+        ..resvg::usvg::Options::default()
+    };
+    let font_resolver = resvg::usvg::FontdbResolver::system();
+    let resolvers = resvg::usvg::Resolvers {
+        font: &font_resolver,
+        ..resvg::usvg::Resolvers::default()
+    };
+    let tree = resvg::usvg::Tree::from_data(&data, &options, &resolvers)
+        .map_err(|error| error.to_string())?;
+
+    let size = tree.size();
+    let intrinsic_width = size.width();
+    let intrinsic_height = size.height();
+    if !intrinsic_width.is_finite()
+        || !intrinsic_height.is_finite()
+        || intrinsic_width <= 0.0
+        || intrinsic_height <= 0.0
+    {
+        return Err("SVG has invalid dimensions".to_string());
+    }
+
+    let limit = max_dimension.max(1) as f32;
+    let scale = (limit / intrinsic_width.max(intrinsic_height)).min(1.0);
+    let pixel_width = (intrinsic_width * scale).ceil().clamp(1.0, limit) as u32;
+    let pixel_height = (intrinsic_height * scale).ceil().clamp(1.0, limit) as u32;
+
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pixel_width, pixel_height)
+        .ok_or_else(|| "SVG dimensions are too large".to_string())?;
+    resvg::render(
+        &tree,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixmap.as_mut(),
+    );
+
+    // tiny-skia outputs premultiplied RGBA; the viewer expects straight alpha.
+    let mut pixels = pixmap.take();
+    for pixel in pixels.chunks_exact_mut(4) {
+        let alpha = pixel[3] as u32;
+        if alpha == 0 {
+            pixel[..3].fill(0);
+        } else if alpha != 255 {
+            for channel in &mut pixel[..3] {
+                *channel = ((*channel as u32 * 255 + alpha / 2) / alpha).min(255) as u8;
+            }
+        }
+    }
+
+    let buffer = image::RgbaImage::from_raw(pixel_width, pixel_height, pixels)
+        .ok_or_else(|| "SVG render produced an invalid image".to_string())?;
+    Ok(image::DynamicImage::ImageRgba8(buffer))
+}
+
 /// Reads the EXIF orientation tag, defaulting to 1 (upright) when absent.
 pub(crate) fn read_orientation(path: &Path) -> u32 {
     let Ok(file) = File::open(path) else {
@@ -284,16 +398,7 @@ end try"#,
 
             if !path.is_empty() {
                 let path = PathBuf::from(&path);
-                let is_image = path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| {
-                        matches!(
-                            ext.to_ascii_lowercase().as_str(),
-                            "jpg" | "jpeg" | "png" | "bmp" | "gif" | "webp" | "tga"
-                        )
-                    })
-                    .unwrap_or(false);
+                let is_image = is_supported_image_path(&path);
 
                 if is_image && path.is_file() {
                     if self.verbose {
@@ -502,16 +607,13 @@ end try"#,
             self.decoded_cache_order.push_back(image_path.clone());
             image
         } else {
-            let image = match image::ImageReader::open(&image_path)
-                .and_then(|reader| reader.decode().map_err(std::io::Error::other))
-            {
+            let image = match decode_image_file(&image_path) {
                 Ok(image) => image,
                 Err(error) => {
                     self.set_load_error(path, format!("Cannot load image: {error}"));
                     return;
                 }
             };
-            let image = apply_orientation(image, read_orientation(&image_path));
             let image = Arc::new(image);
             self.cache_decoded_image(image_path.clone(), Arc::clone(&image));
             image
@@ -563,7 +665,6 @@ end try"#,
                 continue;
             }
             if let Ok(image) = result {
-                let image = apply_orientation(image, read_orientation(&path));
                 self.cache_decoded_image(path.clone(), Arc::new(image));
                 if self.verbose {
                     debug_log(format!("[DEBUG] preloaded image: {}", path.display()));
@@ -685,10 +786,34 @@ end try"#,
 
 #[cfg(test)]
 mod tests {
-    use super::{apply_orientation, read_orientation};
+    use super::{
+        apply_orientation, decode_image_file, decode_image_file_with_svg_limit,
+        is_supported_image_path, read_orientation,
+    };
     use crate::App;
     use image::GenericImageView;
+    use std::path::Path;
     use std::sync::Arc;
+
+    fn fixture(name: &str) -> std::path::PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures")
+            .join(name)
+    }
+
+    fn unique_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lumaview_decode_{}_{}_{}",
+            name,
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     fn sample() -> image::DynamicImage {
         let img = image::RgbaImage::from_fn(2, 3, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
@@ -724,13 +849,133 @@ mod tests {
 
     #[test]
     fn reads_exif_orientation_and_swaps_dimensions() {
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/exif_orientation_6.jpg");
+        let path = fixture("exif_orientation_6.jpg");
         assert_eq!(read_orientation(&path), 6);
 
         let image = image::open(&path).expect("decode fixture");
         let oriented = apply_orientation(image, read_orientation(&path));
         assert_eq!(oriented.dimensions(), (4, 8));
+    }
+
+    #[test]
+    fn decode_image_file_applies_exif_orientation_once() {
+        let oriented = decode_image_file(&fixture("exif_orientation_6.jpg")).unwrap();
+        assert_eq!(oriented.dimensions(), (4, 8));
+    }
+
+    #[test]
+    fn supports_new_format_extensions() {
+        for name in [
+            "photo.tif",
+            "photo.TIFF",
+            "photo.svg",
+            "photo.SVGZ",
+            "photo.avif",
+            "photo.heic",
+            "photo.HEIF",
+        ] {
+            assert!(is_supported_image_path(Path::new(name)), "{name}");
+        }
+        assert!(!is_supported_image_path(Path::new("notes.txt")));
+    }
+
+    #[test]
+    fn tiff_exif_orientation_is_applied() {
+        let path = fixture("tiff_orientation_6.tif");
+        assert_eq!(read_orientation(&path), 6);
+        let image = decode_image_file(&path).expect("decode oriented tiff");
+        assert_eq!(image.dimensions(), (2, 4));
+    }
+
+    #[test]
+    fn decodes_tiff_fixture_with_alpha() {
+        let image = decode_image_file(&fixture("sample.tiff")).expect("decode tiff");
+        assert_eq!(image.dimensions(), (4, 4));
+        let rgba = image.to_rgba8();
+        assert_eq!(rgba.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(rgba.get_pixel(3, 3).0, [0, 0, 255, 255]);
+        assert_eq!(rgba.get_pixel(3, 0).0[3], 0);
+    }
+
+    #[test]
+    fn decodes_svg_fixture_and_respects_limit() {
+        let path = fixture("sample.svg");
+        let image = decode_image_file(&path).expect("decode svg");
+        assert_eq!(image.dimensions(), (4, 4));
+        let rgba = image.to_rgba8();
+        assert_eq!(rgba.get_pixel(0, 0).0, [255, 0, 0, 255]);
+        assert_eq!(rgba.get_pixel(3, 3).0, [0, 0, 255, 255]);
+        assert_eq!(rgba.get_pixel(3, 0).0, [0, 0, 0, 0]);
+
+        let thumbnail = decode_image_file_with_svg_limit(&path, 2).expect("decode svg thumb");
+        assert_eq!(thumbnail.dimensions(), (2, 2));
+    }
+
+    #[test]
+    fn svg_translucent_pixels_use_straight_alpha() {
+        let dir = unique_dir("svg_alpha");
+        let path = dir.join("alpha.svg");
+        std::fs::write(
+            &path,
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="2" height="2" viewBox="0 0 2 2"><rect width="2" height="2" fill="#ff0000" fill-opacity="0.5"/></svg>"##,
+        )
+        .unwrap();
+
+        let image = decode_image_file(&path).expect("decode translucent svg");
+        let pixel = image.to_rgba8().get_pixel(0, 0).0;
+        assert!((120..=135).contains(&pixel[3]), "alpha {}", pixel[3]);
+        assert!(
+            pixel[0] > 240,
+            "red channel should be unpremultiplied: {pixel:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn decodes_avif_and_heic_fixtures() {
+        let avif = decode_image_file(&fixture("sample.avif")).expect("decode avif");
+        assert_eq!(avif.dimensions(), (4, 4));
+        let avif = avif.to_rgba8();
+        let red = avif.get_pixel(0, 0).0;
+        let blue = avif.get_pixel(3, 3).0;
+        assert!(red[0] > 230 && red[2] < 30, "avif red: {red:?}");
+        assert!(blue[2] > 230 && blue[0] < 30, "avif blue: {blue:?}");
+        assert_eq!(avif.get_pixel(3, 0).0[3], 0);
+
+        let heic = decode_image_file(&fixture("sample.heic")).expect("decode heic");
+        assert_eq!(heic.dimensions(), (4, 4));
+        let heic = heic.to_rgba8();
+        let red = heic.get_pixel(0, 0).0;
+        let blue = heic.get_pixel(3, 3).0;
+        assert!(red[0] > 150 && red[2] < 80, "heic red: {red:?}");
+        assert!(blue[2] > 100 && blue[0] < 80, "heic blue: {blue:?}");
+    }
+
+    #[test]
+    fn corrupt_new_formats_return_errors_without_panicking() {
+        let dir = unique_dir("corrupt_new_formats");
+        for name in ["broken.tiff", "broken.svg", "broken.avif", "broken.heic"] {
+            let path = dir.join(name);
+            std::fs::write(&path, b"not a real image file").unwrap();
+            assert!(decode_image_file(&path).is_err(), "{name} should fail");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn app_loads_new_format_fixtures() {
+        let mut app = App::new();
+        for name in ["sample.tiff", "sample.svg", "sample.avif", "sample.heic"] {
+            let path = fixture(name);
+            app.load_image(path.to_str().unwrap());
+            assert!(app.load_error.is_none(), "{name}: {:?}", app.load_error);
+            assert_eq!(
+                app.image.as_ref().map(|image| image.dimensions()),
+                Some((4, 4)),
+                "{name}"
+            );
+        }
     }
 
     #[test]

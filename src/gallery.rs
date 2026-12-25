@@ -15,21 +15,12 @@ impl App {
             path_obj.parent().unwrap_or(path_obj).to_path_buf()
         };
 
-        let extensions = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "tga"];
-
         let mut images: Vec<PathBuf> = std::fs::read_dir(&dir)
             .into_iter()
             .flatten()
             .filter_map(Result::ok)
             .map(|entry| entry.path())
-            .filter(|path| {
-                path.is_file()
-                    && path
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .map(|ext| extensions.contains(&ext.to_ascii_lowercase().as_str()))
-                        .unwrap_or(false)
-            })
+            .filter(|path| path.is_file() && crate::image_io::is_supported_image_path(path))
             .collect();
 
         images.sort_by(|a, b| {
@@ -256,13 +247,8 @@ impl App {
 
             decoded += 1;
 
-            if let Ok(reader) = image::ImageReader::open(&path)
-                && let Ok(image) = reader.decode()
-            {
-                let image = crate::image_io::apply_orientation(
-                    image,
-                    crate::image_io::read_orientation(&path),
-                );
+            let svg_limit = width.max(height).max(1);
+            if let Ok(image) = crate::image_io::decode_image_file_with_svg_limit(&path, svg_limit) {
                 self.gallery_thumbnails
                     .insert(path, image.thumbnail(width, height).to_rgba8());
                 needs_redraw = true;

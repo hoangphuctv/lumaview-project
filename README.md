@@ -2,6 +2,8 @@
 
 LumaView là trình xem ảnh desktop nhẹ, nhanh và đa nền tảng.
 
+![LumaView preview](assets/preview.png)
+
 ### Image information
 
 The window title always shows the current image's basic information:
@@ -14,7 +16,7 @@ Mục tiêu là cung cấp trải nghiệm xem ảnh đơn giản, phản hồi 
 
 Hỗ trợ:
 - Windows, macOS, Linux
-- JPEG, PNG, BMP, GIF, WebP, TGA
+- JPEG, PNG, BMP, GIF, WebP, TGA, TIFF, SVG/SVGZ, AVIF, HEIC/HEIF
 - Điều hướng ảnh trong cùng thư mục
 - Gallery bằng phím `` ` `` với thumbnail chỉ tải trong vùng hiển thị
 - Zoom bằng phím hoặc chuột
@@ -35,7 +37,7 @@ Hỗ trợ:
 - Fullscreen
 - Tự xoay ảnh đúng chiều theo thẻ EXIF Orientation (ảnh chụp từ điện thoại)
 - Tự nhớ thư mục ảnh cuối cùng, mức zoom và tùy chọn hiển thị thông tin
-- Tự kiểm tra bản cập nhật từ GitHub Releases khi khởi động; nhấn `U` để kiểm tra lại ngay và tải/cài bản mới khi có
+- Tự kiểm tra bản cập nhật từ GitHub Releases khi khởi động; khi có bản mới sẽ hiện nút cập nhật ở góc trên bên phải, bấm vào để tải và cài bản mới
 - Ảnh hỏng hoặc không thể đọc được hiển thị lỗi trên tiêu đề thay vì làm ứng dụng crash
 
 Phím tắt:
@@ -67,7 +69,5 @@ Công nghệ chính:
 - softbuffer
 - image
 - kamadak-exif
-
-Build macOS DMG:
-- Local build: `./build-macos.sh` (DMG nằm trong `dist/`)
-- Build từ tag mới nhất và upload lên GitHub release của tag đó: `./build-macos.sh release`
+- resvg
+- heifer

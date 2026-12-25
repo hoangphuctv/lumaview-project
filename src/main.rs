@@ -65,20 +65,11 @@ fn save_config(config: &Config) {
 }
 
 fn first_image_in_directory(directory: &PathBuf) -> Option<PathBuf> {
-    const EXTENSIONS: [&str; 7] = ["jpg", "jpeg", "png", "bmp", "gif", "webp", "tga"];
-
     let mut images: Vec<PathBuf> = std::fs::read_dir(directory)
         .ok()?
         .filter_map(Result::ok)
         .map(|entry| entry.path())
-        .filter(|path| {
-            path.is_file()
-                && path
-                    .extension()
-                    .and_then(|ext| ext.to_str())
-                    .map(|ext| EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str()))
-                    .unwrap_or(false)
-        })
+        .filter(|path| path.is_file() && image_io::is_supported_image_path(path))
         .collect();
 
     images.sort_by_key(|path| path.file_name().map(|name| name.to_ascii_lowercase()));
@@ -103,6 +94,7 @@ mod triage;
 mod updater;
 mod view;
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) enum AppEvent {
     OpenPaths(Vec<PathBuf>),
 }
@@ -198,8 +190,8 @@ struct App {
     preload_pending: HashSet<PathBuf>,
     load_error: Option<String>,
     update_rx: Option<mpsc::Receiver<updater::CheckResult>>,
-    manual_update_check: bool,
     update_info: Option<updater::UpdateInfo>,
+    update_hover: bool,
     update_notice: Option<String>,
     status_notice: Option<String>,
     toast_deadline: Option<Instant>,
@@ -230,13 +222,12 @@ struct App {
 
 impl App {
     fn new() -> Self {
-        let (preload_tx, preload_jobs) = mpsc::sync_channel(2);
-        let (preload_results, preload_rx) = mpsc::channel();
+        let (preload_tx, preload_jobs) = mpsc::sync_channel::<PathBuf>(2);
+        let (preload_results, preload_rx) =
+            mpsc::channel::<(PathBuf, Result<image::DynamicImage, String>)>();
         std::thread::spawn(move || {
             while let Ok(path) = preload_jobs.recv() {
-                let result = image::ImageReader::open(&path)
-                    .map_err(|error| error.to_string())
-                    .and_then(|reader| reader.decode().map_err(|error| error.to_string()));
+                let result = image_io::decode_image_file(&path);
                 let _ = preload_results.send((path, result));
             }
         });
@@ -284,8 +275,8 @@ impl App {
             preload_pending: HashSet::new(),
             load_error: None,
             update_rx: None,
-            manual_update_check: false,
             update_info: None,
+            update_hover: false,
             update_notice: None,
             status_notice: None,
             toast_deadline: None,
@@ -484,6 +475,7 @@ impl ApplicationHandler<AppEvent> for App {
             }
         }
 
+        #[allow(unused_mut)]
         let mut startup_deadline = None;
         #[cfg(target_os = "macos")]
         if let Some(deadline) = self.startup_deadline {
@@ -676,10 +668,18 @@ impl ApplicationHandler<AppEvent> for App {
                 }
 
                 self.update_toolbar_hover();
+                self.update_update_hover();
             }
 
             WindowEvent::MouseInput { state, button, .. } => {
                 if button == winit::event::MouseButton::Left {
+                    if state == winit::event::ElementState::Pressed
+                        && self.update_icon_at(self.cursor_x, self.cursor_y)
+                    {
+                        self.apply_update(event_loop);
+                        return;
+                    }
+
                     if self.gallery_mode {
                         if state == winit::event::ElementState::Pressed
                             && let Some(index) = self.gallery_index_at(self.cursor_x, self.cursor_y)
@@ -879,6 +879,34 @@ mod tests {
         let first = first_image_in_directory(&dir).expect("image found");
         assert_eq!(first.file_name().unwrap().to_str().unwrap(), "a.jpg");
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_image_accepts_new_formats() {
+        let dir = unique_dir("new_formats");
+        std::fs::write(dir.join("photo.heic"), b"x").unwrap();
+        let first = first_image_in_directory(&dir).expect("new format found");
+        assert_eq!(first.file_name().unwrap().to_str().unwrap(), "photo.heic");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gallery_lists_new_formats() {
+        let dir = unique_dir("gallery_new_formats");
+        for name in ["a.svg", "b.avif", "c.heic", "d.tiff"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let target = dir.join("b.avif");
+        let mut app = App::new();
+        app.build_gallery(target.to_str().unwrap());
+        let names: Vec<_> = app
+            .images
+            .iter()
+            .map(|path| path.file_name().unwrap().to_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["a.svg", "b.avif", "c.heic", "d.tiff"]);
+        assert_eq!(app.image_index, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

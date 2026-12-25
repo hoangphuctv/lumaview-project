@@ -107,6 +107,41 @@ impl App {
         }
     }
 
+    pub(crate) fn update_icon_at(&self, logical_x: f64, logical_y: f64) -> bool {
+        if self.update_info.is_none() {
+            return false;
+        }
+        let Some(window) = self.window else {
+            return false;
+        };
+        let size = window.inner_size();
+        let scale_factor = window.scale_factor();
+        crate::updater::update_button_hit_test(
+            size.width,
+            size.height,
+            scale_factor,
+            logical_x * scale_factor,
+            logical_y * scale_factor,
+        )
+    }
+
+    pub(crate) fn update_update_hover(&mut self) {
+        let hovered = self.update_icon_at(self.cursor_x, self.cursor_y);
+        if hovered == self.update_hover {
+            return;
+        }
+        self.update_hover = hovered;
+        if let Some(window) = self.window {
+            if !self.crop_active && !self.arrow_active && !self.picker_active {
+                window.set_cursor(if hovered {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Default
+                });
+            }
+        }
+    }
+
     fn draw_tool_toast_text(&self) -> String {
         match self.draw_tool {
             DrawTool::Arrow => {
@@ -906,8 +941,6 @@ impl App {
         if code == KeyCode::KeyU {
             if self.update_info.is_some() {
                 self.apply_update(event_loop);
-            } else {
-                self.force_update_check();
             }
             return;
         }
