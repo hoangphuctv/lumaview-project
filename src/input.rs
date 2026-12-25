@@ -193,6 +193,11 @@ impl App {
                     self.delete_current_image();
                 }
             }
+            ToolbarAction::Slideshow => {
+                if !self.crop_active && !self.arrow_active {
+                    self.toggle_slideshow();
+                }
+            }
         }
     }
 
@@ -1037,6 +1042,11 @@ impl App {
                     self.toggle_picker();
                 }
             }
+            KeyCode::KeyB => {
+                if !self.crop_active && !self.arrow_active && !self.picker_active {
+                    self.toggle_slideshow();
+                }
+            }
             KeyCode::Delete | KeyCode::Backspace => {
                 if self.arrow_active {
                     self.delete_selected_arrow();
@@ -1051,12 +1061,14 @@ impl App {
                 if self.crop_active || self.arrow_active {
                     return;
                 }
+                self.pause_slideshow();
                 self.next_image();
             }
             KeyCode::ArrowLeft | KeyCode::ArrowUp | KeyCode::PageUp => {
                 if self.crop_active || self.arrow_active {
                     return;
                 }
+                self.pause_slideshow();
                 self.prev_image();
             }
             KeyCode::Home => {

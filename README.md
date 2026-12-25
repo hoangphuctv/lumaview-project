@@ -59,6 +59,7 @@ Phím tắt:
 - `A`: bật/tắt chế độ vẽ (Arrow / Rect); dùng sub-toolbar phía trên thanh công cụ để đổi giữa mũi tên và hình chữ nhật; kéo chuột để vẽ, kéo đầu/thân mũi tên hoặc cạnh/góc/thân hình chữ nhật để chỉnh; `Delete` / `Backspace`: xóa hình đang chọn; `Ctrl/Cmd+Z`: hoàn tác hình gần nhất; `Enter`: lưu ảnh đã vẽ thành file PNG mới; `Esc`: hủy
 - Khi picker bật, click chuột trái hoặc `Ctrl/Cmd+Shift+C`: sao chép màu đang trỏ dưới dạng HEX
 - `U`: kiểm tra lại bản cập nhật ngay; nếu đã phát hiện bản mới thì tải và cài, nếu chưa có thì kiểm tra lại GitHub (có bản mới sẽ hiện thông báo, nhấn `U` lần nữa để cài)
+- `B` / nút "Show" trên thanh công cụ: bật/tắt slideshow, tự chuyển ảnh mỗi 3 giây; slideshow tự tắt khi người dùng tác động (zoom, xoay, pan, v.v.)
 
 Công nghệ chính:
 - Rust

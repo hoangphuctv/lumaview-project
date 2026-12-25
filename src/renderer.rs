@@ -44,6 +44,7 @@ impl App {
             draw_tool: self.draw_tool,
             picker_active: self.picker_active,
             info_active: self.show_info,
+            slideshow_active: self.slideshow_active,
         };
         let toast_text = self.active_toast().map(str::to_owned);
         let Some(surface) = self.surface.as_mut() else {
@@ -1434,6 +1435,10 @@ fn toolbar_icon(action: crate::toolbar::ToolbarAction) -> Vec<IconShape> {
                 }
             }
         }
+        ToolbarAction::Slideshow => {
+            // Play triangle for slideshow.
+            shapes.push(icon_path(&[(4.0, 4.0), (4.0, 12.0), (11.0, 8.0)], true));
+        }
         ToolbarAction::Delete => {
             shapes.push(icon_path(&[(2.5, 4.5), (13.5, 4.5)], false));
             shapes.push(icon_path(
@@ -1810,6 +1815,7 @@ mod tests {
                 draw_tool: crate::toolbar::DrawTool::Arrow,
                 picker_active: false,
                 info_active: false,
+                slideshow_active: false,
             },
         );
 

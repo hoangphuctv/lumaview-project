@@ -13,6 +13,7 @@ pub(crate) enum ToolbarAction {
     Picker,
     Info,
     Gallery,
+    Slideshow,
     Delete,
 }
 
@@ -26,7 +27,7 @@ pub(crate) enum DrawTool {
 
 /// Fixed button order and labels. Short ASCII labels keep glyph coverage
 /// predictable with the bundled vector font.
-pub(crate) const BUTTONS: [(ToolbarAction, &str); 13] = [
+pub(crate) const BUTTONS: [(ToolbarAction, &str); 14] = [
     (ToolbarAction::Prev, "Prev"),
     (ToolbarAction::Next, "Next"),
     (ToolbarAction::ZoomOut, "Out"),
@@ -39,6 +40,7 @@ pub(crate) const BUTTONS: [(ToolbarAction, &str); 13] = [
     (ToolbarAction::Picker, "Pick"),
     (ToolbarAction::Info, "Info"),
     (ToolbarAction::Gallery, "Grid"),
+    (ToolbarAction::Slideshow, "Show"),
     (ToolbarAction::Delete, "Del"),
 ];
 
@@ -56,6 +58,7 @@ pub(crate) struct ToolbarState {
     pub(crate) draw_tool: DrawTool,
     pub(crate) picker_active: bool,
     pub(crate) info_active: bool,
+    pub(crate) slideshow_active: bool,
 }
 
 impl ToolbarState {
@@ -65,6 +68,7 @@ impl ToolbarState {
             ToolbarAction::Arrow => self.arrow_active,
             ToolbarAction::Picker => self.picker_active,
             ToolbarAction::Info => self.info_active,
+            ToolbarAction::Slideshow => self.slideshow_active,
             _ => false,
         }
     }
@@ -85,7 +89,7 @@ pub(crate) struct ToolbarButton {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ToolbarLayout {
     pub(crate) panel: (i64, i64, u32, u32),
-    pub(crate) buttons: [ToolbarButton; 13],
+    pub(crate) buttons: [ToolbarButton; 14],
 }
 
 impl ToolbarLayout {
@@ -138,7 +142,7 @@ pub(crate) fn layout(width: u32, height: u32, scale_factor: f64) -> Option<Toolb
         action: ToolbarAction::Prev,
         label: "",
         rect: (0, 0, 0, 0),
-    }; 13];
+    }; 14];
     for (index, (action, label)) in BUTTONS.iter().enumerate() {
         let x = panel_x + panel_padding + index as i64 * (button_width + gap);
         let y = panel_y + panel_padding / 2;
@@ -237,7 +241,8 @@ mod tests {
         assert_eq!(toolbar.buttons.len(), BUTTONS.len());
         assert_eq!(toolbar.buttons[0].action, ToolbarAction::Prev);
         assert_eq!(toolbar.buttons[8].action, ToolbarAction::Arrow);
-        assert_eq!(toolbar.buttons[12].action, ToolbarAction::Delete);
+        assert_eq!(toolbar.buttons[12].action, ToolbarAction::Slideshow);
+        assert_eq!(toolbar.buttons[13].action, ToolbarAction::Delete);
     }
 
     #[test]

@@ -89,6 +89,7 @@ mod animation;
 mod crop;
 mod gallery;
 mod image_io;
+mod slideshow;
 mod input;
 #[cfg(target_os = "macos")]
 mod macos_open;
@@ -219,6 +220,8 @@ struct App {
     triage_undo: Vec<triage::TrashedEntry>,
     toolbar_hover: Option<toolbar::ToolbarAction>,
     sub_toolbar_hover: Option<toolbar::DrawTool>,
+    slideshow_active: bool,
+    slideshow_next: Option<Instant>,
     #[cfg(target_os = "macos")]
     startup_folder: Option<PathBuf>,
     #[cfg(target_os = "macos")]
@@ -303,6 +306,8 @@ impl App {
             triage_undo: Vec::new(),
             toolbar_hover: None,
             sub_toolbar_hover: None,
+            slideshow_active: false,
+            slideshow_next: None,
             #[cfg(target_os = "macos")]
             startup_folder: None,
             #[cfg(target_os = "macos")]
@@ -528,6 +533,9 @@ impl ApplicationHandler<AppEvent> for App {
         self.zoom = self.target_zoom;
         self.update_zoom_anchor();
         self.zoom_anchor = None;
+
+        // Slideshow auto-advance to the next image.
+        self.update_slideshow();
 
         let mut wake = toast_deadline;
         if let Some(deadline) = startup_deadline {

@@ -21,6 +21,7 @@ impl App {
     }
 
     pub(crate) fn rotate(&mut self, degrees: i32) {
+        self.pause_slideshow();
         self.rotation = (self.rotation + degrees).rem_euclid(360);
         self.render_rgba = None;
         self.render_rgba_rotation = self.rotation;
@@ -97,6 +98,7 @@ impl App {
     }
 
     pub(crate) fn zoom_by(&mut self, factor: f64) {
+        self.pause_slideshow();
         self.zoom_anchor = None;
         let old_scale = self.physical_scale(self.target_zoom).unwrap_or(1.0);
         let new_zoom = (old_scale * factor).clamp(0.05, 20.0);
@@ -145,6 +147,7 @@ impl App {
     }
 
     pub(crate) fn zoom_at_cursor(&mut self, factor: f64) {
+        self.pause_slideshow();
         let old_scale = match self.render_scale(self.zoom) {
             Some(scale) if scale > 0.0 => scale,
             _ => {

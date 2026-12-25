@@ -281,6 +281,7 @@ impl App {
     }
 
     pub(crate) fn next_image(&mut self) {
+        self.pause_slideshow();
         if self.gallery_mode {
             if !self.images.is_empty() {
                 self.select_gallery_index((self.image_index + 1) % self.images.len());
@@ -302,6 +303,7 @@ impl App {
     }
 
     pub(crate) fn prev_image(&mut self) {
+        self.pause_slideshow();
         if self.gallery_mode {
             if !self.images.is_empty() {
                 let index = if self.image_index == 0 {
