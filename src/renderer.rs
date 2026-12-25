@@ -7,7 +7,7 @@ use std::time::Instant;
 use winit::window::Window;
 
 use crate::scale::fit_scale;
-use crate::toolbar::{self, ToolbarState};
+use crate::toolbar::{self, ToolbarAction, ToolbarState};
 use crate::{App, debug_log};
 
 static INFO_FONT: Lazy<Option<FontRef<'static>>> = Lazy::new(|| {
@@ -1135,11 +1135,22 @@ fn draw_toolbar(
         );
 
         let icon_color = 0xe8e8e8;
+        let (label, paused) = if button.action == ToolbarAction::Slideshow {
+            if state.slideshow_active {
+                ("Stop", true)
+            } else {
+                ("Show", false)
+            }
+        } else {
+            (button.label, false)
+        };
+
         draw_toolbar_icon(
             buffer,
             width,
             height,
             button.action,
+            paused,
             x,
             y,
             button_width,
@@ -1147,7 +1158,7 @@ fn draw_toolbar(
             icon_color,
         );
 
-        let label_width = text_width(&scaled, button.label);
+        let label_width = text_width(&scaled, label);
         let text_x = x as f32 + (button_width as f32 - label_width) / 2.0;
         let baseline = y as f32 + (22.0 * ui_scale) as f32 + scaled.ascent();
         draw_text(
@@ -1156,7 +1167,7 @@ fn draw_toolbar(
             height,
             text_x.round() as i64,
             baseline.round() as i64,
-            button.label,
+            label,
             font,
             scale,
         );
@@ -1260,6 +1271,7 @@ fn draw_toolbar_icon(
     width: u32,
     height: u32,
     action: crate::toolbar::ToolbarAction,
+    paused: bool,
     button_x: i64,
     button_y: i64,
     button_width: u32,
@@ -1271,7 +1283,7 @@ fn draw_toolbar_icon(
     let scale = scale as f32;
     let origin_x = button_x as f32 + (button_width as f32 - ICON_SIZE * scale) / 2.0;
     let origin_y = button_y as f32 + 2.0 * scale;
-    let shapes = toolbar_icon(action);
+    let shapes = toolbar_icon(action, paused);
     draw_icon_shapes(
         buffer, width, height, &shapes, origin_x, origin_y, scale, color,
     );
@@ -1406,11 +1418,22 @@ fn draw_tool_icon(tool: crate::toolbar::DrawTool) -> Vec<IconShape> {
 }
 
 /// Builds the icon geometry for `action` in a 16x16 grid.
-fn toolbar_icon(action: crate::toolbar::ToolbarAction) -> Vec<IconShape> {
+fn toolbar_icon(action: crate::toolbar::ToolbarAction, paused: bool) -> Vec<IconShape> {
     use crate::toolbar::ToolbarAction;
 
     let mut shapes = Vec::new();
     match action {
+        ToolbarAction::Slideshow => {
+            if paused {
+                // Pause: two vertical bars.
+                shapes.push(icon_path(&[(5.5, 3.5), (5.5, 12.5)], false));
+                shapes.push(icon_path(&[(10.5, 3.5), (10.5, 12.5)], false));
+            } else {
+                // Play triangle for slideshow.
+                shapes.push(icon_path(&[(4.0, 4.0), (4.0, 12.0), (11.0, 8.0)], true));
+            }
+            return shapes;
+        }
         ToolbarAction::Prev => {
             shapes.push(icon_path(&[(11.0, 3.5), (5.0, 8.0), (11.0, 12.5)], false));
         }
@@ -1486,10 +1509,6 @@ fn toolbar_icon(action: crate::toolbar::ToolbarAction) -> Vec<IconShape> {
                     ));
                 }
             }
-        }
-        ToolbarAction::Slideshow => {
-            // Play triangle for slideshow.
-            shapes.push(icon_path(&[(4.0, 4.0), (4.0, 12.0), (11.0, 8.0)], true));
         }
         ToolbarAction::Delete => {
             shapes.push(icon_path(&[(2.5, 4.5), (13.5, 4.5)], false));
