@@ -48,8 +48,9 @@ impl App {
         self.load_image(path.to_string_lossy().as_ref());
         self.reset_view();
 
-        // Schedule the next transition.
-        self.slideshow_next = Some(Instant::now() + SLIDESHOW_INTERVAL);
+        // Schedule the next transition relative to the due time, not after image
+        // load, so the interval stays at 3s even if decoding takes a while.
+        self.slideshow_next = Some(deadline + SLIDESHOW_INTERVAL);
 
         if self.verbose {
             debug_log(format!("[DEBUG] slideshow: advanced to image {}", self.image_index));
