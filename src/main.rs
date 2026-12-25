@@ -214,6 +214,9 @@ struct App {
     sub_toolbar_hover: Option<toolbar::DrawTool>,
     slideshow_active: bool,
     slideshow_next: Option<Instant>,
+    crossfade_prev: Option<Arc<image::DynamicImage>>,
+    crossfade_alpha: f64,
+    crossfade_start: Option<Instant>,
     #[cfg(target_os = "macos")]
     startup_folder: Option<PathBuf>,
     #[cfg(target_os = "macos")]
@@ -299,6 +302,9 @@ impl App {
             sub_toolbar_hover: None,
             slideshow_active: false,
             slideshow_next: None,
+            crossfade_prev: None,
+            crossfade_alpha: 0.0,
+            crossfade_start: None,
             #[cfg(target_os = "macos")]
             startup_folder: None,
             #[cfg(target_os = "macos")]
@@ -525,6 +531,34 @@ impl ApplicationHandler<AppEvent> for App {
         self.zoom = self.target_zoom;
         self.update_zoom_anchor();
         self.zoom_anchor = None;
+
+        // Crossfade animation: animate alpha from 0 to 1 over 300ms when a new
+        // image is being faded in over the previous one.
+        const CROSSFADE_DURATION: Duration = Duration::from_millis(300);
+        if let Some(start) = self.crossfade_start {
+            let elapsed = now.saturating_duration_since(start);
+            let mut alpha = elapsed.as_secs_f64() / CROSSFADE_DURATION.as_secs_f64();
+            if alpha >= 1.0 {
+                alpha = 1.0;
+                self.crossfade_prev = None;
+                self.crossfade_start = None;
+            }
+            self.crossfade_alpha = alpha;
+
+            if let Some(window) = self.window {
+                window.request_redraw();
+            }
+
+            let mut wake = now + Duration::from_millis(16);
+            if let Some(deadline) = toast_deadline {
+                wake = wake.min(deadline);
+            }
+            if let Some(deadline) = startup_deadline {
+                wake = wake.min(deadline);
+            }
+            event_loop.set_control_flow(ControlFlow::WaitUntil(wake));
+            return;
+        }
 
         // Slideshow auto-advance to the next image.
         self.update_slideshow();

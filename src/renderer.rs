@@ -74,6 +74,19 @@ impl App {
             return;
         };
 
+        // Build the previous image's RGBA for crossfade, if active.
+        let prev_rgba = self.crossfade_prev.as_ref().and_then(|_| {
+            let rotation = self.render_rgba_rotation;
+            let image = self.crossfade_prev.as_ref()?;
+            let rgba = match rotation {
+                90 => image.rotate90().to_rgba8(),
+                180 => image.rotate180().to_rgba8(),
+                270 => image.rotate270().to_rgba8(),
+                _ => image.to_rgba8(),
+            };
+            Some(rgba)
+        });
+
         render_image(
             window,
             surface,
@@ -88,6 +101,8 @@ impl App {
             &mut self.render_scaled,
             &mut self.render_scaled_size,
             &mut self.render_scaled_filter,
+            prev_rgba.as_ref(),
+            self.crossfade_alpha,
             show_info,
             info_lines,
             self.crop_active,
@@ -268,6 +283,7 @@ impl App {
                     image,
                     image_x,
                     image_y,
+                    1.0,
                 );
             }
         }
@@ -394,10 +410,11 @@ fn resize_rgba(
     resized
 }
 
-fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: i64, y: i64) {
+fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: i64, y: i64, opacity: f64) {
     let image_width = image.width();
     let image_height = image.height();
     let raw = image.as_raw();
+    let opacity = opacity.clamp(0.0, 1.0);
 
     for sy in 0..image_height {
         let dy = y + sy as i64;
@@ -417,8 +434,10 @@ fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: 
                 continue;
             }
 
+            let alpha = (pixel[3] as f64 * opacity) as u8;
+            let blended = [pixel[0], pixel[1], pixel[2], alpha];
             let index = (dy as u32 * width + dx as u32) as usize;
-            buffer[index] = blend_over(buffer[index], pixel);
+            buffer[index] = blend_over(buffer[index], &blended);
         }
     }
 }
@@ -438,6 +457,8 @@ fn render_image(
     render_scaled: &mut Option<RgbaImage>,
     render_scaled_size: &mut Option<(u32, u32)>,
     render_scaled_filter: &mut Option<image::imageops::FilterType>,
+    prev_image: Option<&RgbaImage>,
+    crossfade_alpha: f64,
     show_info: bool,
     info_lines: Vec<String>,
     crop_active: bool,
@@ -515,6 +536,9 @@ fn render_image(
     let offset_y =
         ((size.height as f64 - dst_h as f64) / 2.0 + pan_y * scale_factor).round() as i64;
 
+    // Crossfade: previous image fades out (1 - alpha) while new image fades in (alpha).
+    let crossfade_active = prev_image.is_some() && crossfade_alpha > 0.0 && crossfade_alpha < 1.0;
+
     // Transparent pixels composite over the same light backdrop Chrome uses
     // for a loaded image, instead of leaking hidden RGB values.
     draw_rect(
@@ -530,13 +554,33 @@ fn render_image(
 
     if verbose {
         debug_log(format!(
-            "[DEBUG] render: {}x{} -> {}x{}, dpi={:.2}, zoom={:.2}, filter={:?}, offset=({}, {})",
-            src_w, src_h, dst_w, dst_h, scale_factor, zoom, filter, offset_x, offset_y
+            "[DEBUG] render: {}x{} -> {}x{}, dpi={:.2}, zoom={:.2}, filter={:?}, offset=({}, {}), crossfade={}",
+            src_w, src_h, dst_w, dst_h, scale_factor, zoom, filter, offset_x, offset_y,
+            crossfade_active
         ));
     }
 
     let resize_start = Instant::now();
     let copy_start = Instant::now();
+
+    // Draw previous image fading out (opacity = 1 - alpha).
+    if let Some(prev) = prev_image {
+        let prev_opacity = 1.0 - crossfade_alpha;
+        if prev_opacity > 0.0 {
+            draw_rgba(
+                &mut buffer,
+                size.width,
+                size.height,
+                prev,
+                offset_x,
+                offset_y,
+                prev_opacity,
+            );
+        }
+    }
+
+    // Draw current image fading in (opacity = alpha).
+    let current_opacity = if crossfade_active { crossfade_alpha } else { 1.0 };
 
     if zoom_animating {
         // During smooth zoom, avoid allocating/resizing the entire image.
@@ -619,7 +663,12 @@ fn render_image(
                     .iter_mut()
                     .zip(resized_raw[row_start..row_end].as_chunks::<4>().0)
                 {
-                    *pixel = blend_over(*pixel, rgba);
+                    // Apply crossfade opacity: scale alpha channel of source pixel.
+                    let mut src = *rgba;
+                    if current_opacity < 1.0 {
+                        src[3] = ((src[3] as f64) * current_opacity) as u8;
+                    }
+                    *pixel = blend_over(*pixel, &src);
                 }
             }
         }
@@ -628,7 +677,7 @@ fn render_image(
 
         if verbose {
             debug_log(format!(
-                "[DEBUG] render: resize {} (cached={}), resize={}ms, copy={}ms",
+                "[DEBUG] render: resize {} (cached={}), resize={}ms, copy={}ms, crossfade_alpha={:.2}",
                 if cache_valid {
                     "cache hit"
                 } else {
@@ -636,7 +685,8 @@ fn render_image(
                 },
                 cache_valid,
                 resize_time.as_millis(),
-                copy_time.as_millis()
+                copy_time.as_millis(),
+                crossfade_alpha
             ));
         }
     }

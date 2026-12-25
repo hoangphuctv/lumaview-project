@@ -597,6 +597,16 @@ end try"#,
             return;
         }
 
+        // Start crossfade from the current image if there is one.
+        if self.image.is_some() {
+            self.crossfade_prev = self.image.clone();
+            self.crossfade_alpha = 0.0;
+            self.crossfade_start = Some(Instant::now());
+            if self.verbose {
+                debug_log("[DEBUG] crossfade: started".to_string());
+            }
+        }
+
         let image = if let Some(cached) = self.decoded_cache.get(&image_path) {
             if self.verbose {
                 debug_log(format!("[DEBUG] decoded image cache hit: {path}"));
