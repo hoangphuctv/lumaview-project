@@ -529,6 +529,20 @@ end try"#,
         self.recent_images.insert(0, image_path.clone());
         self.recent_images.truncate(20);
 
+        // Capture the previous frame's rendered state before resetting it so
+        // the transition can reuse its already-scaled pixels.
+        let had_prev_image = self.image.is_some();
+        let prev_fit_to_window = self.fit_to_window;
+        let prev_zoom = self.zoom;
+        let prev_pan_x = self.pan_x;
+        let prev_pan_y = self.pan_y;
+        let prev_is_gif = self.gif_frames.len() > 1;
+        let prev_render = self.render_rgba.take();
+        let prev_scaled = self.render_scaled.take();
+        let prev_scaled_size = self.render_scaled_size.take();
+        let prev_scaled_filter = self.render_scaled_filter.take();
+        self.crossfade = None;
+
         self.gif_frames.clear();
         self.gif_delays.clear();
         self.gif_frame_index = 0;
@@ -597,16 +611,6 @@ end try"#,
             return;
         }
 
-        // Start crossfade from the current image if there is one.
-        if self.image.is_some() {
-            self.crossfade_prev = self.image.clone();
-            self.crossfade_alpha = 0.0;
-            self.crossfade_start = Some(Instant::now());
-            if self.verbose {
-                debug_log("[DEBUG] crossfade: started".to_string());
-            }
-        }
-
         let image = if let Some(cached) = self.decoded_cache.get(&image_path) {
             if self.verbose {
                 debug_log(format!("[DEBUG] decoded image cache hit: {path}"));
@@ -639,6 +643,24 @@ end try"#,
         }
 
         self.image = Some(image);
+        if had_prev_image
+            && let Some(prev_rgba) = prev_render
+        {
+            self.crossfade = Some(crate::renderer::Crossfade::new(
+                prev_rgba,
+                prev_scaled,
+                prev_scaled_size,
+                prev_scaled_filter,
+                prev_fit_to_window,
+                prev_zoom,
+                prev_pan_x,
+                prev_pan_y,
+                prev_is_gif,
+            ));
+            if self.verbose {
+                debug_log("[DEBUG] crossfade: started".to_string());
+            }
+        }
         self.update_window_title();
         self.queue_preloads();
     }

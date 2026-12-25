@@ -67,9 +67,12 @@ impl App {
     /// Pauses the slideshow when the user interacts with the view (zoom, pan,
     /// rotate, etc.) so it doesn't keep changing images under them.
     pub(crate) fn pause_slideshow(&mut self) {
-        if self.slideshow_active {
-            self.slideshow_active = false;
-            self.slideshow_next = None;
+        let had_crossfade = self.crossfade.take().is_some();
+        if self.slideshow_active || had_crossfade {
+            if self.slideshow_active {
+                self.slideshow_active = false;
+                self.slideshow_next = None;
+            }
             if let Some(window) = self.window {
                 window.request_redraw();
             }

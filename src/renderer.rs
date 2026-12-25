@@ -3,7 +3,7 @@ use image::RgbaImage;
 use once_cell::sync::Lazy;
 use softbuffer::Surface;
 use std::num::NonZeroU32;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use winit::window::Window;
 
 use crate::scale::fit_scale;
@@ -13,6 +13,81 @@ use crate::{App, debug_log};
 static INFO_FONT: Lazy<Option<FontRef<'static>>> = Lazy::new(|| {
     FontRef::try_from_slice(include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf")).ok()
 });
+
+const CROSSFADE_DURATION: Duration = Duration::from_millis(450);
+
+/// State for a crossfade between the previous and current image.
+///
+/// Both layers are scaled once and cached, so each animation frame only blends
+/// two already-rendered layers instead of re-converting or re-scaling images.
+pub(crate) struct Crossfade {
+    prev_rgba: image::RgbaImage,
+    prev_scaled: Option<image::RgbaImage>,
+    prev_scaled_size: Option<(u32, u32)>,
+    prev_scaled_filter: Option<image::imageops::FilterType>,
+    fit_to_window: bool,
+    zoom: f64,
+    pan_x: f64,
+    pan_y: f64,
+    is_gif: bool,
+    start: Instant,
+    next_frame: Instant,
+}
+
+impl Crossfade {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        prev_rgba: image::RgbaImage,
+        prev_scaled: Option<image::RgbaImage>,
+        prev_scaled_size: Option<(u32, u32)>,
+        prev_scaled_filter: Option<image::imageops::FilterType>,
+        fit_to_window: bool,
+        zoom: f64,
+        pan_x: f64,
+        pan_y: f64,
+        is_gif: bool,
+    ) -> Self {
+        let start = Instant::now();
+        Self {
+            prev_rgba,
+            prev_scaled,
+            prev_scaled_size,
+            prev_scaled_filter,
+            fit_to_window,
+            zoom,
+            pan_x,
+            pan_y,
+            is_gif,
+            start,
+            next_frame: start + Duration::from_millis(16),
+        }
+    }
+
+    pub(crate) fn is_finished(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) >= CROSSFADE_DURATION
+    }
+
+    pub(crate) fn next_frame_deadline(&self) -> Instant {
+        self.next_frame
+    }
+
+    /// Returns true when the next animation frame is due.
+    pub(crate) fn wants_frame(&mut self, now: Instant) -> bool {
+        if now >= self.next_frame {
+            self.next_frame = now + Duration::from_millis(16);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Linear progress eased with smoothstep for gentle fade-in/out.
+    fn eased_progress(&self, now: Instant) -> f64 {
+        let elapsed = now.saturating_duration_since(self.start);
+        let t = (elapsed.as_secs_f64() / CROSSFADE_DURATION.as_secs_f64()).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
 
 impl App {
     pub(crate) fn render(&mut self) {
@@ -74,18 +149,13 @@ impl App {
             return;
         };
 
-        // Build the previous image's RGBA for crossfade, if active.
-        let prev_rgba = self.crossfade_prev.as_ref().and_then(|_| {
-            let rotation = self.render_rgba_rotation;
-            let image = self.crossfade_prev.as_ref()?;
-            let rgba = match rotation {
-                90 => image.rotate90().to_rgba8(),
-                180 => image.rotate180().to_rgba8(),
-                270 => image.rotate270().to_rgba8(),
-                _ => image.to_rgba8(),
-            };
-            Some(rgba)
-        });
+        if self
+            .crossfade
+            .as_ref()
+            .is_some_and(|crossfade| crossfade.is_finished(Instant::now()))
+        {
+            self.crossfade = None;
+        }
 
         render_image(
             window,
@@ -101,8 +171,7 @@ impl App {
             &mut self.render_scaled,
             &mut self.render_scaled_size,
             &mut self.render_scaled_filter,
-            prev_rgba.as_ref(),
-            self.crossfade_alpha,
+            self.crossfade.as_mut(),
             show_info,
             info_lines,
             self.crop_active,
@@ -283,7 +352,6 @@ impl App {
                     image,
                     image_x,
                     image_y,
-                    1.0,
                 );
             }
         }
@@ -410,11 +478,10 @@ fn resize_rgba(
     resized
 }
 
-fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: i64, y: i64, opacity: f64) {
+fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: i64, y: i64) {
     let image_width = image.width();
     let image_height = image.height();
     let raw = image.as_raw();
-    let opacity = opacity.clamp(0.0, 1.0);
 
     for sy in 0..image_height {
         let dy = y + sy as i64;
@@ -434,11 +501,238 @@ fn draw_rgba(buffer: &mut [u32], width: u32, height: u32, image: &RgbaImage, x: 
                 continue;
             }
 
-            let alpha = (pixel[3] as f64 * opacity) as u8;
-            let blended = [pixel[0], pixel[1], pixel[2], alpha];
             let index = (dy as u32 * width + dx as u32) as usize;
-            buffer[index] = blend_over(buffer[index], &blended);
+            buffer[index] = blend_over(buffer[index], pixel);
         }
+    }
+}
+
+fn clipped_rect(
+    offset_x: i64,
+    offset_y: i64,
+    rect_width: u32,
+    rect_height: u32,
+    width: u32,
+    height: u32,
+) -> (i64, i64, i64, i64) {
+    let x0 = offset_x.clamp(0, width as i64);
+    let y0 = offset_y.clamp(0, height as i64);
+    let x1 = (offset_x + rect_width as i64).clamp(0, width as i64);
+    let y1 = (offset_y + rect_height as i64).clamp(0, height as i64);
+    (x0, y0, x1, y1)
+}
+
+/// Blends two fully composited frames using a 0..=256 fixed-point weight.
+fn blend_frames(from: u32, to: u32, weight: u32) -> u32 {
+    if weight == 0 {
+        return from;
+    }
+    if weight >= 256 {
+        return to;
+    }
+    let inverse = 256 - weight;
+    let r = ((((from >> 16) & 0xff) * inverse + ((to >> 16) & 0xff) * weight + 128) >> 8) & 0xff;
+    let g = ((((from >> 8) & 0xff) * inverse + ((to >> 8) & 0xff) * weight + 128) >> 8) & 0xff;
+    let b = (((from & 0xff) * inverse + (to & 0xff) * weight + 128) >> 8) & 0xff;
+    (r << 16) | (g << 8) | b
+}
+
+/// Draws the previous and current images as two complete frames (each over the
+/// dark canvas with its own fit transform) blended by `progress`.
+#[allow(clippy::too_many_arguments)]
+fn draw_crossfade_frame(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    scale_factor: f64,
+    current: &RgbaImage,
+    current_dst_w: u32,
+    current_dst_h: u32,
+    current_offset_x: i64,
+    current_offset_y: i64,
+    current_filter: image::imageops::FilterType,
+    crossfade: &mut Crossfade,
+    progress: f64,
+    render_scaled: &mut Option<RgbaImage>,
+    render_scaled_size: &mut Option<(u32, u32)>,
+    render_scaled_filter: &mut Option<image::imageops::FilterType>,
+    verbose: bool,
+) {
+    let resize_start = Instant::now();
+    let current_cache_key = (current_dst_w, current_dst_h);
+    let current_cache_valid = *render_scaled_size == Some(current_cache_key)
+        && *render_scaled_filter == Some(current_filter)
+        && render_scaled.is_some();
+    if !current_cache_valid {
+        *render_scaled = Some(resize_rgba(current, current_dst_w, current_dst_h, current_filter));
+        *render_scaled_size = Some(current_cache_key);
+        *render_scaled_filter = Some(current_filter);
+    }
+    let resize_time = resize_start.elapsed();
+
+    let prev_w = crossfade.prev_rgba.width();
+    let prev_h = crossfade.prev_rgba.height();
+    let prev_scale = if prev_w == 0 || prev_h == 0 {
+        0.0
+    } else if crossfade.fit_to_window {
+        fit_scale(prev_w, prev_h, width, height)
+    } else {
+        crossfade.zoom
+    };
+    let prev_dst_w = (prev_w as f64 * prev_scale).round() as u32;
+    let prev_dst_h = (prev_h as f64 * prev_scale).round() as u32;
+    let prev_filter = if crossfade.is_gif {
+        image::imageops::FilterType::Nearest
+    } else if prev_scale < 1.0 {
+        image::imageops::FilterType::Lanczos3
+    } else {
+        image::imageops::FilterType::CatmullRom
+    };
+
+    if prev_dst_w > 0 && prev_dst_h > 0 {
+        let prev_cache_key = (prev_dst_w, prev_dst_h);
+        let prev_cache_valid = crossfade.prev_scaled_size == Some(prev_cache_key)
+            && crossfade.prev_scaled_filter == Some(prev_filter)
+            && crossfade.prev_scaled.is_some();
+        if !prev_cache_valid {
+            crossfade.prev_scaled = Some(resize_rgba(
+                &crossfade.prev_rgba,
+                prev_dst_w,
+                prev_dst_h,
+                prev_filter,
+            ));
+            crossfade.prev_scaled_size = Some(prev_cache_key);
+            crossfade.prev_scaled_filter = Some(prev_filter);
+        }
+    }
+
+    let prev_offset_x =
+        ((width as f64 - prev_dst_w as f64) / 2.0 + crossfade.pan_x * scale_factor).round() as i64;
+    let prev_offset_y =
+        ((height as f64 - prev_dst_h as f64) / 2.0 + crossfade.pan_y * scale_factor).round() as i64;
+
+    let prev_clip = clipped_rect(
+        prev_offset_x,
+        prev_offset_y,
+        prev_dst_w,
+        prev_dst_h,
+        width,
+        height,
+    );
+    let current_clip = clipped_rect(
+        current_offset_x,
+        current_offset_y,
+        current_dst_w,
+        current_dst_h,
+        width,
+        height,
+    );
+    let prev_active = prev_dst_w > 0
+        && prev_dst_h > 0
+        && prev_clip.0 < prev_clip.2
+        && prev_clip.1 < prev_clip.3;
+    let current_active = current_clip.0 < current_clip.2 && current_clip.1 < current_clip.3;
+
+    if !prev_active && !current_active {
+        return;
+    }
+
+    let mut union_x0 = width as i64;
+    let mut union_y0 = height as i64;
+    let mut union_x1 = 0i64;
+    let mut union_y1 = 0i64;
+    if prev_active {
+        union_x0 = union_x0.min(prev_clip.0);
+        union_y0 = union_y0.min(prev_clip.1);
+        union_x1 = union_x1.max(prev_clip.2);
+        union_y1 = union_y1.max(prev_clip.3);
+    }
+    if current_active {
+        union_x0 = union_x0.min(current_clip.0);
+        union_y0 = union_y0.min(current_clip.1);
+        union_x1 = union_x1.max(current_clip.2);
+        union_y1 = union_y1.max(current_clip.3);
+    }
+    if union_x0 >= union_x1 || union_y0 >= union_y1 {
+        return;
+    }
+
+    let new_layer = render_scaled.as_ref().unwrap();
+    let new_raw = new_layer.as_raw();
+    let new_layer_width = new_layer.width() as usize;
+    let prev_layer = crossfade.prev_scaled.as_ref();
+    let prev_raw: &[u8] = prev_layer.map_or(&[], |layer| layer.as_raw().as_slice());
+    let prev_layer_width = prev_layer.map(RgbaImage::width).unwrap_or(0) as usize;
+
+    let weight = (progress.clamp(0.0, 1.0) * 256.0).round().clamp(0.0, 256.0) as u32;
+    let canvas = 0x202020u32;
+
+    for py in union_y0..union_y1 {
+        let prev_row = if prev_active && py >= prev_clip.1 && py < prev_clip.3 {
+            Some((py - prev_offset_y) as usize * prev_layer_width)
+        } else {
+            None
+        };
+        let current_row = if current_active && py >= current_clip.1 && py < current_clip.3 {
+            Some((py - current_offset_y) as usize * new_layer_width)
+        } else {
+            None
+        };
+        let dest_row = py as usize * width as usize;
+
+        match (prev_row, current_row) {
+            (None, None) => {}
+            (Some(prev_row), None) => {
+                for px in prev_clip.0..prev_clip.2 {
+                    let sx = (px - prev_offset_x) as usize;
+                    let index = (prev_row + sx) * 4;
+                    let from = blend_over(IMAGE_BACKGROUND, &prev_raw[index..index + 4]);
+                    buffer[dest_row + px as usize] = blend_frames(from, canvas, weight);
+                }
+            }
+            (None, Some(current_row)) => {
+                for px in current_clip.0..current_clip.2 {
+                    let sx = (px - current_offset_x) as usize;
+                    let index = (current_row + sx) * 4;
+                    let to = blend_over(IMAGE_BACKGROUND, &new_raw[index..index + 4]);
+                    buffer[dest_row + px as usize] = blend_frames(canvas, to, weight);
+                }
+            }
+            (Some(prev_row), Some(current_row)) => {
+                for px in union_x0..union_x1 {
+                    let from = if px >= prev_clip.0 && px < prev_clip.2 {
+                        let sx = (px - prev_offset_x) as usize;
+                        let index = (prev_row + sx) * 4;
+                        blend_over(IMAGE_BACKGROUND, &prev_raw[index..index + 4])
+                    } else {
+                        canvas
+                    };
+                    let to = if px >= current_clip.0 && px < current_clip.2 {
+                        let sx = (px - current_offset_x) as usize;
+                        let index = (current_row + sx) * 4;
+                        blend_over(IMAGE_BACKGROUND, &new_raw[index..index + 4])
+                    } else {
+                        canvas
+                    };
+                    buffer[dest_row + px as usize] = blend_frames(from, to, weight);
+                }
+            }
+        }
+    }
+
+    if verbose {
+        debug_log(format!(
+            "[DEBUG] render: crossfade t={:.2}, prev={}x{}, current_cache={}, resize={}ms",
+            progress,
+            prev_dst_w,
+            prev_dst_h,
+            if current_cache_valid {
+                "hit"
+            } else {
+                "rebuilt"
+            },
+            resize_time.as_millis()
+        ));
     }
 }
 
@@ -457,8 +751,7 @@ fn render_image(
     render_scaled: &mut Option<RgbaImage>,
     render_scaled_size: &mut Option<(u32, u32)>,
     render_scaled_filter: &mut Option<image::imageops::FilterType>,
-    prev_image: Option<&RgbaImage>,
-    crossfade_alpha: f64,
+    mut crossfade: Option<&mut Crossfade>,
     show_info: bool,
     info_lines: Vec<String>,
     crop_active: bool,
@@ -536,158 +829,158 @@ fn render_image(
     let offset_y =
         ((size.height as f64 - dst_h as f64) / 2.0 + pan_y * scale_factor).round() as i64;
 
-    // Crossfade: previous image fades out (1 - alpha) while new image fades in (alpha).
-    let crossfade_active = prev_image.is_some() && crossfade_alpha > 0.0 && crossfade_alpha < 1.0;
-
-    // Transparent pixels composite over the same light backdrop Chrome uses
-    // for a loaded image, instead of leaking hidden RGB values.
-    draw_rect(
-        &mut buffer,
-        size.width,
-        size.height,
-        offset_x,
-        offset_y,
-        dst_w,
-        dst_h,
-        IMAGE_BACKGROUND,
-    );
+    let now = Instant::now();
+    let crossfade_progress = crossfade
+        .as_deref()
+        .filter(|_| !zoom_animating)
+        .map(|crossfade| crossfade.eased_progress(now))
+        .filter(|progress| *progress < 1.0);
 
     if verbose {
         debug_log(format!(
             "[DEBUG] render: {}x{} -> {}x{}, dpi={:.2}, zoom={:.2}, filter={:?}, offset=({}, {}), crossfade={}",
             src_w, src_h, dst_w, dst_h, scale_factor, zoom, filter, offset_x, offset_y,
-            crossfade_active
+            crossfade_progress.is_some()
         ));
     }
 
     let resize_start = Instant::now();
     let copy_start = Instant::now();
 
-    // Draw previous image fading out (opacity = 1 - alpha).
-    if let Some(prev) = prev_image {
-        let prev_opacity = 1.0 - crossfade_alpha;
-        if prev_opacity > 0.0 {
-            draw_rgba(
-                &mut buffer,
-                size.width,
-                size.height,
-                prev,
-                offset_x,
-                offset_y,
-                prev_opacity,
-            );
-        }
-    }
-
-    // Draw current image fading in (opacity = alpha).
-    let current_opacity = if crossfade_active { crossfade_alpha } else { 1.0 };
-
-    if zoom_animating {
-        // During smooth zoom, avoid allocating/resizing the entire image.
-        // Sample only the pixels visible in the framebuffer.
-        let raw = image.as_raw();
-
-        let start_x = (-offset_x).max(0) as u32;
-        let start_y = (-offset_y).max(0) as u32;
-        let end_x = dst_w.min((size.width as i64 - offset_x).max(0) as u32);
-        let end_y = dst_h.min((size.height as i64 - offset_y).max(0) as u32);
-
-        for y in start_y..end_y {
-            let dest_y = offset_y + y as i64;
-            let src_y = ((y as f64) / scale).floor() as u32;
-            if src_y >= src_h {
-                continue;
-            }
-
-            for x in start_x..end_x {
-                let dest_x = offset_x + x as i64;
-                let src_x = ((x as f64) / scale).floor() as u32;
-                if src_x >= src_w {
-                    continue;
-                }
-
-                let src_index = ((src_y * src_w + src_x) * 4) as usize;
-                let pixel = &raw[src_index..src_index + 4];
-
-                let index = (dest_y as u32 * size.width + dest_x as u32) as usize;
-                buffer[index] = blend_over(buffer[index], pixel);
-            }
-        }
-
-        let resize_time = resize_start.elapsed();
-        let copy_time = copy_start.elapsed();
-
-        if verbose {
-            debug_log(format!(
-                "[DEBUG] render: direct zoom sampling, resize={}ms, copy={}ms",
-                resize_time.as_millis(),
-                copy_time.as_millis()
-            ));
-        }
+    if let (Some(progress), Some(crossfade)) = (crossfade_progress, crossfade.as_deref_mut()) {
+        draw_crossfade_frame(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale_factor,
+            image,
+            dst_w,
+            dst_h,
+            offset_x,
+            offset_y,
+            filter,
+            crossfade,
+            progress,
+            render_scaled,
+            render_scaled_size,
+            render_scaled_filter,
+            verbose,
+        );
     } else {
-        let cache_key = (dst_w, dst_h);
-        let cache_valid = *render_scaled_size == Some(cache_key)
-            && *render_scaled_filter == Some(filter)
-            && render_scaled.is_some();
+        // Transparent pixels composite over the same light backdrop Chrome uses
+        // for a loaded image, instead of leaking hidden RGB values.
+        draw_rect(
+            &mut buffer,
+            size.width,
+            size.height,
+            offset_x,
+            offset_y,
+            dst_w,
+            dst_h,
+            IMAGE_BACKGROUND,
+        );
 
-        if !cache_valid {
-            *render_scaled = Some(resize_rgba(image, dst_w, dst_h, filter));
-            *render_scaled_size = Some(cache_key);
-            *render_scaled_filter = Some(filter);
-        }
+        if zoom_animating {
+            // During smooth zoom, avoid allocating/resizing the entire image.
+            // Sample only the pixels visible in the framebuffer.
+            let raw = image.as_raw();
 
-        let resize_time = resize_start.elapsed();
-        let resized = render_scaled.as_ref().unwrap();
-        let resized_width = resized.width() as usize;
-        let resized_raw = resized.as_raw();
+            let start_x = (-offset_x).max(0) as u32;
+            let start_y = (-offset_y).max(0) as u32;
+            let end_x = dst_w.min((size.width as i64 - offset_x).max(0) as u32);
+            let end_y = dst_h.min((size.height as i64 - offset_y).max(0) as u32);
 
-        let x_start = (-offset_x).max(0).min(dst_w as i64) as u32;
-        let x_end = dst_w.min((size.width as i64 - offset_x).max(0) as u32);
-
-        if x_start < x_end {
-            let dest_x_start = offset_x + x_start as i64;
-            let copy_width = (x_end - x_start) as usize;
-
-            for y in 0..dst_h {
+            for y in start_y..end_y {
                 let dest_y = offset_y + y as i64;
-                if dest_y < 0 || dest_y >= size.height as i64 {
+                let src_y = ((y as f64) / scale).floor() as u32;
+                if src_y >= src_h {
                     continue;
                 }
 
-                let row_start = (y as usize * resized_width + x_start as usize) * 4;
-                let row_end = row_start + copy_width * 4;
-                let dest_start = (dest_y as u32 * size.width + dest_x_start as u32) as usize;
-                let dest_end = dest_start + copy_width;
-
-                for (pixel, rgba) in buffer[dest_start..dest_end]
-                    .iter_mut()
-                    .zip(resized_raw[row_start..row_end].as_chunks::<4>().0)
-                {
-                    // Apply crossfade opacity: scale alpha channel of source pixel.
-                    let mut src = *rgba;
-                    if current_opacity < 1.0 {
-                        src[3] = ((src[3] as f64) * current_opacity) as u8;
+                for x in start_x..end_x {
+                    let dest_x = offset_x + x as i64;
+                    let src_x = ((x as f64) / scale).floor() as u32;
+                    if src_x >= src_w {
+                        continue;
                     }
-                    *pixel = blend_over(*pixel, &src);
+
+                    let src_index = ((src_y * src_w + src_x) * 4) as usize;
+                    let pixel = &raw[src_index..src_index + 4];
+
+                    let index = (dest_y as u32 * size.width + dest_x as u32) as usize;
+                    buffer[index] = blend_over(buffer[index], pixel);
                 }
             }
-        }
 
-        let copy_time = copy_start.elapsed();
+            let resize_time = resize_start.elapsed();
+            let copy_time = copy_start.elapsed();
 
-        if verbose {
-            debug_log(format!(
-                "[DEBUG] render: resize {} (cached={}), resize={}ms, copy={}ms, crossfade_alpha={:.2}",
-                if cache_valid {
-                    "cache hit"
-                } else {
-                    "cache rebuilt"
-                },
-                cache_valid,
-                resize_time.as_millis(),
-                copy_time.as_millis(),
-                crossfade_alpha
-            ));
+            if verbose {
+                debug_log(format!(
+                    "[DEBUG] render: direct zoom sampling, resize={}ms, copy={}ms",
+                    resize_time.as_millis(),
+                    copy_time.as_millis()
+                ));
+            }
+        } else {
+            let cache_key = (dst_w, dst_h);
+            let cache_valid = *render_scaled_size == Some(cache_key)
+                && *render_scaled_filter == Some(filter)
+                && render_scaled.is_some();
+
+            if !cache_valid {
+                *render_scaled = Some(resize_rgba(image, dst_w, dst_h, filter));
+                *render_scaled_size = Some(cache_key);
+                *render_scaled_filter = Some(filter);
+            }
+
+            let resize_time = resize_start.elapsed();
+            let resized = render_scaled.as_ref().unwrap();
+            let resized_width = resized.width() as usize;
+            let resized_raw = resized.as_raw();
+
+            let x_start = (-offset_x).max(0).min(dst_w as i64) as u32;
+            let x_end = dst_w.min((size.width as i64 - offset_x).max(0) as u32);
+
+            if x_start < x_end {
+                let dest_x_start = offset_x + x_start as i64;
+                let copy_width = (x_end - x_start) as usize;
+
+                for y in 0..dst_h {
+                    let dest_y = offset_y + y as i64;
+                    if dest_y < 0 || dest_y >= size.height as i64 {
+                        continue;
+                    }
+
+                    let row_start = (y as usize * resized_width + x_start as usize) * 4;
+                    let row_end = row_start + copy_width * 4;
+                    let dest_start = (dest_y as u32 * size.width + dest_x_start as u32) as usize;
+                    let dest_end = dest_start + copy_width;
+
+                    for (pixel, rgba) in buffer[dest_start..dest_end]
+                        .iter_mut()
+                        .zip(resized_raw[row_start..row_end].as_chunks::<4>().0)
+                    {
+                        *pixel = blend_over(*pixel, rgba);
+                    }
+                }
+            }
+
+            let copy_time = copy_start.elapsed();
+
+            if verbose {
+                debug_log(format!(
+                    "[DEBUG] render: resize {} (cached={}), resize={}ms, copy={}ms",
+                    if cache_valid {
+                        "cache hit"
+                    } else {
+                        "cache rebuilt"
+                    },
+                    cache_valid,
+                    resize_time.as_millis(),
+                    copy_time.as_millis()
+                ));
+            }
         }
     }
 
@@ -2151,5 +2444,80 @@ mod tests {
         let mut buffer = vec![0xffffffu32; 100 * 100];
         draw_crop_overlay(&mut buffer, 100, 100, 1.0, 10, 10, 0, 0);
         assert!(buffer.iter().all(|&pixel| pixel == 0xffffff));
+    }
+
+    #[test]
+    fn crossfade_blends_two_composited_frames() {
+        use super::{Crossfade, draw_crossfade_frame};
+        use image::{Rgba, RgbaImage};
+
+        let prev = RgbaImage::from_pixel(2, 2, Rgba([255, 0, 0, 255]));
+        let current = RgbaImage::from_pixel(2, 2, Rgba([0, 0, 255, 255]));
+        let mut crossfade = Crossfade::new(prev, None, None, None, true, 1.0, 0.0, 0.0, false);
+        let mut buffer = vec![0x202020u32; 16];
+
+        draw_crossfade_frame(
+            &mut buffer,
+            4,
+            4,
+            1.0,
+            &current,
+            2,
+            2,
+            1,
+            1,
+            image::imageops::FilterType::Nearest,
+            &mut crossfade,
+            0.5,
+            &mut None,
+            &mut None,
+            &mut None,
+            false,
+        );
+
+        assert_eq!(buffer[0], 0x202020, "canvas outside both layers");
+        assert_eq!(buffer[5], 0x800080, "center blends red and blue evenly");
+    }
+
+    #[test]
+    fn crossfade_draws_previous_at_its_own_fit_transform() {
+        use super::{Crossfade, draw_crossfade_frame};
+        use image::{Rgba, RgbaImage};
+
+        let prev = RgbaImage::from_pixel(4, 2, Rgba([255, 0, 0, 255]));
+        let current = RgbaImage::from_pixel(2, 4, Rgba([0, 0, 255, 255]));
+        let mut crossfade = Crossfade::new(prev, None, None, None, true, 1.0, 0.0, 0.0, false);
+        let mut buffer = vec![0x202020u32; 64];
+
+        draw_crossfade_frame(
+            &mut buffer,
+            8,
+            8,
+            1.0,
+            &current,
+            2,
+            4,
+            3,
+            2,
+            image::imageops::FilterType::Nearest,
+            &mut crossfade,
+            0.25,
+            &mut None,
+            &mut None,
+            &mut None,
+            false,
+        );
+
+        // Previous 4x2 image is centered at x=2..6, y=3..5; current 2x4 image
+        // sits at x=3..5, y=2..6. At 25% the overlap is mostly previous (red)
+        // and the old-only pixel at (2, 3) still comes from the previous frame.
+        let at = |x: usize, y: usize| buffer[y * 8 + x];
+        let r = |pixel: u32| (pixel >> 16) & 0xff;
+        let b = |pixel: u32| pixel & 0xff;
+        assert!(r(at(2, 3)) > b(at(2, 3)), "previous-only pixel is red");
+        assert!(
+            r(at(4, 2)) < b(at(4, 2)),
+            "current-only pixel is blue"
+        );
     }
 }
