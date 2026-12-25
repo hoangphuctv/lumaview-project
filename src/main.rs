@@ -143,7 +143,7 @@ fn debug_log(message: String) {
 
 macro_rules! debug_log {
     ($($arg:tt)*) => {
-        debug_log(format!($($arg)*));
+        debug_log(format!($($arg)*))
     };
 }
 
@@ -533,15 +533,35 @@ impl ApplicationHandler<AppEvent> for App {
         if let Some(deadline) = startup_deadline {
             wake = Some(wake.map_or(deadline, |current| current.min(deadline)));
         }
+
+        // Slideshow deadline: wake up so the next image can advance on time.
+        if let Some(deadline) = self.slideshow_next {
+            if self.verbose {
+                debug_log!("[DEBUG] about_to_wait: slideshow_next in {}ms",
+                    deadline.saturating_duration_since(now).as_millis());
+            }
+            wake = Some(wake.map_or(deadline, |d| d.min(deadline)));
+        }
+
+        // GIF animation: always schedule a wake-up at the next frame deadline so
+        // the animation keeps running even when no other events occur.
         if self.gif_frames.len() > 1
             && let Some(next_frame) = self.gif_next_frame
         {
-            if now >= next_frame {
-                if let Some(window) = self.window {
-                    window.request_redraw();
+            if self.verbose {
+                debug_log!("[DEBUG] about_to_wait: gif_next_frame in {}ms",
+                    next_frame.saturating_duration_since(now).as_millis());
+            }
+            wake = Some(wake.map_or(next_frame, |deadline| deadline.min(next_frame)));
+        }
+
+        if self.verbose {
+            match wake {
+                Some(d) => {
+                    let ms = d.saturating_duration_since(now).as_millis();
+                    debug_log!("[DEBUG] about_to_wait: set_control_flow(WaitUntil, in {ms}ms)");
                 }
-            } else {
-                wake = Some(wake.map_or(next_frame, |deadline| deadline.min(next_frame)));
+                None => debug_log!("[DEBUG] about_to_wait: set_control_flow(Wait)"),
             }
         }
 
