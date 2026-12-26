@@ -510,6 +510,14 @@ end try"#,
     }
 
     pub(crate) fn load_image(&mut self, path: &str) {
+        self.load_image_with_transition(path, crate::renderer::TransitionEffect::Fade);
+    }
+
+    pub(crate) fn load_image_with_transition(
+        &mut self,
+        path: &str,
+        effect: crate::renderer::TransitionEffect,
+    ) {
         self.poll_preloads();
         if self.verbose {
             debug_log(format!("[DEBUG] loading image: {path}"));
@@ -656,9 +664,10 @@ end try"#,
                 prev_pan_x,
                 prev_pan_y,
                 prev_is_gif,
+                effect,
             ));
             if self.verbose {
-                debug_log("[DEBUG] crossfade: started".to_string());
+                debug_log(format!("[DEBUG] transition: {:?} started", effect));
             }
         }
         self.update_window_title();

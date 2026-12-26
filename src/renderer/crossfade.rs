@@ -1,10 +1,20 @@
 use std::time::{Duration, Instant};
 
-/// State for a crossfade between the previous and current image.
+/// Visual effect used for a slideshow transition.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TransitionEffect {
+    Fade,
+    SlideLeft,
+    SlideRight,
+}
+
+/// State for a transition between the previous and current image.
 ///
 /// Both layers are scaled once and cached, so each animation frame only blends
-/// two already-rendered layers instead of re-converting or re-scaling images.
+/// or shifts two already-rendered layers instead of re-converting or re-scaling
+/// images.
 pub(crate) struct Crossfade {
+    pub(crate) effect: TransitionEffect,
     pub(crate) prev_rgba: image::RgbaImage,
     pub(crate) prev_scaled: Option<image::RgbaImage>,
     pub(crate) prev_scaled_size: Option<(u32, u32)>,
@@ -30,9 +40,11 @@ impl Crossfade {
         pan_x: f64,
         pan_y: f64,
         is_gif: bool,
+        effect: TransitionEffect,
     ) -> Self {
         let start = Instant::now();
         Self {
+            effect,
             prev_rgba,
             prev_scaled,
             prev_scaled_size,
@@ -65,7 +77,7 @@ impl Crossfade {
         }
     }
 
-    /// Linear progress eased with smoothstep for gentle fade-in/out.
+    /// Progress in 0..=1 eased with smoothstep for gentle transitions.
     pub(crate) fn eased_progress(&self, now: Instant) -> f64 {
         let elapsed = now.saturating_duration_since(self.start);
         let t = (elapsed.as_secs_f64() / CROSSFADE_DURATION.as_secs_f64()).clamp(0.0, 1.0);

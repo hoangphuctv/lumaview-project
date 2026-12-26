@@ -1,9 +1,28 @@
 use std::time::{Duration, Instant};
 
+use crate::renderer::{CROSSFADE_DURATION, TransitionEffect};
 use crate::{App, debug_log};
 
 /// How long each slide is shown before advancing automatically.
 const SLIDESHOW_INTERVAL: Duration = Duration::from_secs(3);
+
+fn random_effect() -> TransitionEffect {
+    use std::collections::hash_map::RandomState;
+    use std::hash::{BuildHasher, Hasher};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    let mut hasher = RandomState::new().build_hasher();
+    let nanos = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or(0);
+    hasher.write_u128(nanos);
+    match hasher.finish() % 3 {
+        0 => TransitionEffect::Fade,
+        1 => TransitionEffect::SlideLeft,
+        _ => TransitionEffect::SlideRight,
+    }
+}
 
 impl App {
     /// Toggles the slideshow on or off. When turned on, the first transition
@@ -45,16 +64,25 @@ impl App {
 
         self.image_index = (self.image_index + 1) % self.images.len();
         let path = self.images[self.image_index].clone();
-        self.load_image(path.to_string_lossy().as_ref());
+        let effect = random_effect();
+        self.load_image_with_transition(path.to_string_lossy().as_ref(), effect);
         self.reset_view();
 
-        // Schedule the next transition 3s from now (the moment we actually
-        // advanced). Using Instant::now() — not the missed deadline — prevents
-        // double-advancing when the event loop was asleep and woke up late.
-        self.slideshow_next = Some(Instant::now() + SLIDESHOW_INTERVAL);
+        // Schedule the next advance 3s after the transition finishes, so the
+        // animation time does not eat into the per-image display interval.
+        // Using the transition's own start time keeps the timing independent
+        // of how long loading or the event loop took.
+        let transition_start = self
+            .crossfade
+            .as_ref()
+            .map_or_else(Instant::now, |crossfade| crossfade.start);
+        self.slideshow_next = Some(transition_start + CROSSFADE_DURATION + SLIDESHOW_INTERVAL);
 
         if self.verbose {
-            debug_log(format!("[DEBUG] slideshow: advanced to image {}", self.image_index));
+            debug_log(format!(
+                "[DEBUG] slideshow: advanced to image {} with {:?}",
+                self.image_index, effect
+            ));
         }
 
         if let Some(window) = self.window {
