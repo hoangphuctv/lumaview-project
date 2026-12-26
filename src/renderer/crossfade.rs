@@ -1,0 +1,77 @@
+use std::time::{Duration, Instant};
+
+/// State for a crossfade between the previous and current image.
+///
+/// Both layers are scaled once and cached, so each animation frame only blends
+/// two already-rendered layers instead of re-converting or re-scaling images.
+pub(crate) struct Crossfade {
+    pub(crate) prev_rgba: image::RgbaImage,
+    pub(crate) prev_scaled: Option<image::RgbaImage>,
+    pub(crate) prev_scaled_size: Option<(u32, u32)>,
+    pub(crate) prev_scaled_filter: Option<image::imageops::FilterType>,
+    pub(crate) fit_to_window: bool,
+    pub(crate) zoom: f64,
+    pub(crate) pan_x: f64,
+    pub(crate) pan_y: f64,
+    pub(crate) is_gif: bool,
+    pub(crate) start: Instant,
+    pub(crate) next_frame: Instant,
+}
+
+impl Crossfade {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        prev_rgba: image::RgbaImage,
+        prev_scaled: Option<image::RgbaImage>,
+        prev_scaled_size: Option<(u32, u32)>,
+        prev_scaled_filter: Option<image::imageops::FilterType>,
+        fit_to_window: bool,
+        zoom: f64,
+        pan_x: f64,
+        pan_y: f64,
+        is_gif: bool,
+    ) -> Self {
+        let start = Instant::now();
+        Self {
+            prev_rgba,
+            prev_scaled,
+            prev_scaled_size,
+            prev_scaled_filter,
+            fit_to_window,
+            zoom,
+            pan_x,
+            pan_y,
+            is_gif,
+            start,
+            next_frame: start + Duration::from_millis(16),
+        }
+    }
+
+    pub(crate) fn is_finished(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.start) >= CROSSFADE_DURATION
+    }
+
+    pub(crate) fn next_frame_deadline(&self) -> Instant {
+        self.next_frame
+    }
+
+    /// Returns true when the next animation frame is due.
+    pub(crate) fn wants_frame(&mut self, now: Instant) -> bool {
+        if now >= self.next_frame {
+            self.next_frame = now + Duration::from_millis(16);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Linear progress eased with smoothstep for gentle fade-in/out.
+    pub(crate) fn eased_progress(&self, now: Instant) -> f64 {
+        let elapsed = now.saturating_duration_since(self.start);
+        let t = (elapsed.as_secs_f64() / CROSSFADE_DURATION.as_secs_f64()).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    }
+}
+
+/// How long each crossfade transition lasts.
+pub(crate) const CROSSFADE_DURATION: Duration = Duration::from_millis(450);

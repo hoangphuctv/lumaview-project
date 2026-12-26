@@ -3,91 +3,20 @@ use image::RgbaImage;
 use once_cell::sync::Lazy;
 use softbuffer::Surface;
 use std::num::NonZeroU32;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use winit::window::Window;
 
 use crate::scale::fit_scale;
 use crate::toolbar::{self, ToolbarAction, ToolbarState};
 use crate::{App, debug_log};
 
+mod crossfade;
+
+pub(crate) use crossfade::Crossfade;
+
 static INFO_FONT: Lazy<Option<FontRef<'static>>> = Lazy::new(|| {
-    FontRef::try_from_slice(include_bytes!("../assets/fonts/BeVietnamPro-Regular.ttf")).ok()
+    FontRef::try_from_slice(include_bytes!("../../assets/fonts/BeVietnamPro-Regular.ttf")).ok()
 });
-
-const CROSSFADE_DURATION: Duration = Duration::from_millis(450);
-
-/// State for a crossfade between the previous and current image.
-///
-/// Both layers are scaled once and cached, so each animation frame only blends
-/// two already-rendered layers instead of re-converting or re-scaling images.
-pub(crate) struct Crossfade {
-    prev_rgba: image::RgbaImage,
-    prev_scaled: Option<image::RgbaImage>,
-    prev_scaled_size: Option<(u32, u32)>,
-    prev_scaled_filter: Option<image::imageops::FilterType>,
-    fit_to_window: bool,
-    zoom: f64,
-    pan_x: f64,
-    pan_y: f64,
-    is_gif: bool,
-    start: Instant,
-    next_frame: Instant,
-}
-
-impl Crossfade {
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
-        prev_rgba: image::RgbaImage,
-        prev_scaled: Option<image::RgbaImage>,
-        prev_scaled_size: Option<(u32, u32)>,
-        prev_scaled_filter: Option<image::imageops::FilterType>,
-        fit_to_window: bool,
-        zoom: f64,
-        pan_x: f64,
-        pan_y: f64,
-        is_gif: bool,
-    ) -> Self {
-        let start = Instant::now();
-        Self {
-            prev_rgba,
-            prev_scaled,
-            prev_scaled_size,
-            prev_scaled_filter,
-            fit_to_window,
-            zoom,
-            pan_x,
-            pan_y,
-            is_gif,
-            start,
-            next_frame: start + Duration::from_millis(16),
-        }
-    }
-
-    pub(crate) fn is_finished(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.start) >= CROSSFADE_DURATION
-    }
-
-    pub(crate) fn next_frame_deadline(&self) -> Instant {
-        self.next_frame
-    }
-
-    /// Returns true when the next animation frame is due.
-    pub(crate) fn wants_frame(&mut self, now: Instant) -> bool {
-        if now >= self.next_frame {
-            self.next_frame = now + Duration::from_millis(16);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Linear progress eased with smoothstep for gentle fade-in/out.
-    fn eased_progress(&self, now: Instant) -> f64 {
-        let elapsed = now.saturating_duration_since(self.start);
-        let t = (elapsed.as_secs_f64() / CROSSFADE_DURATION.as_secs_f64()).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    }
-}
 
 impl App {
     pub(crate) fn render(&mut self) {
