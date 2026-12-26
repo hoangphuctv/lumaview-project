@@ -214,6 +214,8 @@ struct App {
     sub_toolbar_hover: Option<toolbar::DrawTool>,
     slideshow_active: bool,
     slideshow_next: Option<Instant>,
+    toolbar_visible: bool,
+    last_cursor_move: Option<Instant>,
     crossfade: Option<renderer::Crossfade>,
     #[cfg(target_os = "macos")]
     startup_folder: Option<PathBuf>,
@@ -300,6 +302,8 @@ impl App {
             sub_toolbar_hover: None,
             slideshow_active: false,
             slideshow_next: None,
+            toolbar_visible: true,
+            last_cursor_move: None,
             crossfade: None,
             #[cfg(target_os = "macos")]
             startup_folder: None,
@@ -531,6 +535,18 @@ impl ApplicationHandler<AppEvent> for App {
         // Slideshow auto-advance to the next image.
         self.update_slideshow();
 
+        // Auto-hide toolbar during slideshow when mouse is idle for 2 seconds.
+        if self.slideshow_active && self.toolbar_visible {
+            if let Some(last_move) = self.last_cursor_move
+                && last_move.elapsed() >= std::time::Duration::from_secs(2)
+            {
+                self.toolbar_visible = false;
+                if let Some(window) = self.window {
+                    window.request_redraw();
+                }
+            }
+        }
+
         let mut wake = toast_deadline;
         if let Some(deadline) = startup_deadline {
             wake = Some(wake.map_or(deadline, |current| current.min(deadline)));
@@ -674,6 +690,14 @@ impl ApplicationHandler<AppEvent> for App {
                     .unwrap_or(1.0);
                 let x = position.x / scale_factor;
                 let y = position.y / scale_factor;
+
+                if self.slideshow_active && !self.toolbar_visible {
+                    self.toolbar_visible = true;
+                    if let Some(window) = self.window {
+                        window.request_redraw();
+                    }
+                }
+                self.last_cursor_move = Some(Instant::now());
 
                 if self.dragging && !self.gallery_mode {
                     self.pan_x += x - self.drag_last_x;

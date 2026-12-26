@@ -60,6 +60,7 @@ impl App {
             info_active: self.show_info,
             slideshow_active: self.slideshow_active,
         };
+        let toolbar_visible = self.toolbar_visible;
         let toast_text = self.active_toast().map(str::to_owned);
         let Some(surface) = self.surface.as_mut() else {
             return;
@@ -120,6 +121,7 @@ impl App {
             &self.rects,
             self.selected_rect,
             toolbar_state,
+            toolbar_visible,
             self.update_info.is_some(),
             self.update_hover,
             toast_text.as_deref(),
@@ -348,6 +350,7 @@ pub(crate) fn render_image(
     rects: &[crate::crop::Rect],
     selected_rect: Option<usize>,
     toolbar_state: ToolbarState,
+    toolbar_visible: bool,
     update_available: bool,
     update_hovered: bool,
     toast_text: Option<&str>,
@@ -632,13 +635,15 @@ pub(crate) fn render_image(
         );
     }
 
-    draw_toolbar(
-        &mut buffer,
-        size.width,
-        size.height,
-        scale_factor,
-        toolbar_state,
-    );
+    if toolbar_visible {
+        draw_toolbar(
+            &mut buffer,
+            size.width,
+            size.height,
+            scale_factor,
+            toolbar_state,
+        );
+    }
     if update_available {
         draw_update_button(
             &mut buffer,

@@ -100,6 +100,7 @@ impl App {
             if self.slideshow_active {
                 self.slideshow_active = false;
                 self.slideshow_next = None;
+                self.toolbar_visible = true;
             }
             if let Some(window) = self.window {
                 window.request_redraw();
