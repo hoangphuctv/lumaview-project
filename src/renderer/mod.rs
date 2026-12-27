@@ -15,7 +15,8 @@ mod overlays;
 mod text;
 mod toolbar;
 
-pub(crate) use crossfade::{CROSSFADE_DURATION, Crossfade, TransitionEffect};
+#[allow(unused_imports)]
+pub(crate) use crossfade::{CROSSFADE_DURATION, SLIDE_DURATION, Crossfade, TransitionEffect};
 pub(crate) use drawing::{
     blend_over, draw_crossfade_frame, draw_rect, draw_rgba, resize_rgba, IMAGE_BACKGROUND,
 };

@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::renderer::{CROSSFADE_DURATION, TransitionEffect};
+use crate::renderer::TransitionEffect;
 use crate::{App, debug_log};
 
 /// How long each slide is shown before advancing automatically.
@@ -76,7 +76,11 @@ impl App {
             .crossfade
             .as_ref()
             .map_or_else(Instant::now, |crossfade| crossfade.start);
-        self.slideshow_next = Some(transition_start + CROSSFADE_DURATION + SLIDESHOW_INTERVAL);
+        let duration = self.crossfade.as_ref().map_or_else(
+            || Duration::ZERO,
+            |crossfade| crossfade.duration(),
+        );
+        self.slideshow_next = Some(transition_start + duration + SLIDESHOW_INTERVAL);
 
         if self.verbose {
             debug_log(format!(

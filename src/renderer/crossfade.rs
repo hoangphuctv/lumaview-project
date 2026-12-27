@@ -8,6 +8,16 @@ pub(crate) enum TransitionEffect {
     SlideRight,
 }
 
+impl TransitionEffect {
+    pub(crate) fn duration(self) -> Duration {
+        match self {
+            TransitionEffect::Fade => CROSSFADE_DURATION,
+            TransitionEffect::SlideLeft | TransitionEffect::SlideRight => SLIDE_DURATION,
+        }
+    }
+}
+
+
 /// State for a transition between the previous and current image.
 ///
 /// Both layers are scaled once and cached, so each animation frame only blends
@@ -60,7 +70,11 @@ impl Crossfade {
     }
 
     pub(crate) fn is_finished(&self, now: Instant) -> bool {
-        now.saturating_duration_since(self.start) >= CROSSFADE_DURATION
+        now.saturating_duration_since(self.start) >= self.duration()
+    }
+
+    pub(crate) fn duration(&self) -> Duration {
+        self.effect.duration()
     }
 
     pub(crate) fn next_frame_deadline(&self) -> Instant {
@@ -80,10 +94,13 @@ impl Crossfade {
     /// Progress in 0..=1 eased with smoothstep for gentle transitions.
     pub(crate) fn eased_progress(&self, now: Instant) -> f64 {
         let elapsed = now.saturating_duration_since(self.start);
-        let t = (elapsed.as_secs_f64() / CROSSFADE_DURATION.as_secs_f64()).clamp(0.0, 1.0);
+        let t = (elapsed.as_secs_f64() / self.duration().as_secs_f64()).clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     }
 }
 
 /// How long each crossfade transition lasts.
 pub(crate) const CROSSFADE_DURATION: Duration = Duration::from_millis(450);
+
+/// How long each slide transition lasts.
+pub(crate) const SLIDE_DURATION: Duration = Duration::from_millis(750);
