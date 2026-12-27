@@ -23,7 +23,8 @@ Hỗ trợ:
 - Ảnh nhỏ hơn cửa sổ hiển thị đúng kích thước thật (1 pixel ảnh = 1 pixel màn hình), không tự phóng to
 - `I`: hiển thị/ẩn thông tin ảnh trên tiêu đề cửa sổ
 - `R` / `L`: xoay ảnh 90° theo chiều kim đồng hồ / ngược chiều kim đồng hồ
-- `S`: lưu bản xoay thành ảnh PNG mới trong cùng thư mục
+- `H` / `V`: lật ảnh ngang / dọc tức thì
+- `S`: lưu bản đã xoay/lật thành ảnh PNG mới trong cùng thư mục
 - `E`: xuất bản sao đã xoá metadata (GPS, thiết bị, thời gian chụp) mà không re-encode, giữ nguyên chất lượng ảnh
 - `Delete` / `Backspace`: xoá ảnh hiện tại an toàn (chuyển vào thùng rác của hệ điều hành: Trash trên macOS, Recycle Bin trên Windows, thùng rác freedesktop trên Linux; không re-encode)
 - `Ctrl/Cmd+Z`: hoàn tác thao tác xoá gần nhất, khôi phục file và vị trí cũ
@@ -51,7 +52,8 @@ Phím tắt:
 - `+` / `-`: zoom
 - `0`: reset zoom
 - `R` / `L`: xoay ảnh
-- `S`: lưu ảnh đã xoay
+- `H` / `V`: lật ảnh ngang / dọc
+- `S`: lưu ảnh đã xoay/lật
 - `E`: lưu bản sao sạch metadata (JPEG/PNG)
 - Kéo chuột: pan ảnh khi zoom
 - `Ctrl/Cmd+C` / `Ctrl/Cmd+V`: sao chép / dán ảnh

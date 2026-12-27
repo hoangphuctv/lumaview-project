@@ -1039,6 +1039,18 @@ impl App {
             {
                 self.paste_image_from_clipboard();
             }
+            KeyCode::KeyH => {
+                if self.crop_active || self.arrow_active {
+                    return;
+                }
+                self.flip_horizontal();
+            }
+            KeyCode::KeyV => {
+                if self.crop_active || self.arrow_active {
+                    return;
+                }
+                self.flip_vertical();
+            }
             KeyCode::KeyR => {
                 if self.crop_active || self.arrow_active {
                     return;

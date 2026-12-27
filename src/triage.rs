@@ -73,6 +73,11 @@ impl App {
             self.gallery_mode = false;
             self.render_rgba = None;
             self.render_rgba_rotation = 0;
+            self.render_rgba_flip_h = false;
+            self.render_rgba_flip_v = false;
+            self.rotation = 0;
+            self.flip_h = false;
+            self.flip_v = false;
             self.render_scaled = None;
             self.render_scaled_size = None;
             self.render_scaled_filter = None;

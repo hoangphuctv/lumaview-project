@@ -220,12 +220,7 @@ impl App {
         let Some(image) = self.image.as_ref() else {
             return;
         };
-        let image = match self.rotation.rem_euclid(360) {
-            90 => image.rotate90(),
-            180 => image.rotate180(),
-            270 => image.rotate270(),
-            _ => (**image).clone(),
-        };
+        let image = crate::view::apply_view_transform(image, self.rotation, self.flip_h, self.flip_v);
         let (x, y, w, h) = rect;
         if x >= image.width() || y >= image.height() {
             return;
@@ -267,12 +262,7 @@ impl App {
         let Some(image) = self.image.as_ref() else {
             return;
         };
-        let image = match self.rotation.rem_euclid(360) {
-            90 => image.rotate90(),
-            180 => image.rotate180(),
-            270 => image.rotate270(),
-            _ => (**image).clone(),
-        };
+        let image = crate::view::apply_view_transform(image, self.rotation, self.flip_h, self.flip_v);
         let mut rgba = image.to_rgba8();
         let width = rgba.width();
         let height = rgba.height();
@@ -557,10 +547,14 @@ end try"#,
         self.gif_next_frame = None;
         self.render_rgba = None;
         self.render_rgba_rotation = 0;
+        self.render_rgba_flip_h = false;
+        self.render_rgba_flip_v = false;
         self.render_scaled = None;
         self.render_scaled_size = None;
         self.render_scaled_filter = None;
         self.rotation = 0;
+        self.flip_h = false;
+        self.flip_v = false;
 
         if image_path
             .extension()
@@ -761,12 +755,8 @@ end try"#,
         };
 
         let output = parent.join(format!("{stem}_edited.png"));
-        let image = match self.rotation {
-            90 => image.rotate90(),
-            180 => image.rotate180(),
-            270 => image.rotate270(),
-            _ => (**image).clone(),
-        };
+        let image =
+            crate::view::apply_view_transform(image, self.rotation, self.flip_h, self.flip_v);
 
         if let Err(error) = image.save(&output) {
             if self.verbose {

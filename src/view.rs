@@ -1,18 +1,73 @@
 use crate::scale::fit_scale;
 use crate::{App, debug_log};
 
+/// Applies the viewer's rotation (clockwise) followed by horizontal/vertical
+/// flip to produce a transformed `DynamicImage` (used when saving/cropping).
+pub(crate) fn apply_view_transform(
+    image: &image::DynamicImage,
+    rotation: i32,
+    flip_h: bool,
+    flip_v: bool,
+) -> image::DynamicImage {
+    let mut transformed = match rotation.rem_euclid(360) {
+        90 => image.rotate90(),
+        180 => image.rotate180(),
+        270 => image.rotate270(),
+        _ => image.clone(),
+    };
+    if flip_h {
+        transformed = transformed.fliph();
+    }
+    if flip_v {
+        transformed = transformed.flipv();
+    }
+    transformed
+}
+
+/// Converts and transforms `image` into an `RgbaImage` for rendering, flipping
+/// in place to avoid extra pixel-buffer allocations.
+pub(crate) fn apply_view_transform_rgba(
+    image: &image::DynamicImage,
+    rotation: i32,
+    flip_h: bool,
+    flip_v: bool,
+) -> image::RgbaImage {
+    let mut rgba = match rotation.rem_euclid(360) {
+        90 => image.rotate90().to_rgba8(),
+        180 => image.rotate180().to_rgba8(),
+        270 => image.rotate270().to_rgba8(),
+        _ => image.to_rgba8(),
+    };
+    if flip_h {
+        image::imageops::flip_horizontal_in_place(&mut rgba);
+    }
+    if flip_v {
+        image::imageops::flip_vertical_in_place(&mut rgba);
+    }
+    rgba
+}
+
 impl App {
     pub(crate) fn reset_view(&mut self) {
+        let transform_changed = self.rotation != 0 || self.flip_h || self.flip_v;
         self.zoom = 1.0;
         self.target_zoom = 1.0;
         self.fit_to_window = true;
         self.rotation = 0;
+        self.flip_h = false;
+        self.flip_v = false;
         self.pan_x = 0.0;
         self.pan_y = 0.0;
         self.zoom_anchor = None;
 
+        if transform_changed {
+            self.render_scaled = None;
+            self.render_scaled_size = None;
+            self.render_scaled_filter = None;
+        }
+
         if self.verbose {
-            debug_log("[DEBUG] view reset: zoom=100%, rotation=0".to_string());
+            debug_log("[DEBUG] view reset: zoom=100%, rotation=0, flip=(false, false)".to_string());
         }
 
         if let Some(window) = self.window {
@@ -22,18 +77,87 @@ impl App {
 
     pub(crate) fn rotate(&mut self, degrees: i32) {
         self.pause_slideshow();
+        if degrees.rem_euclid(180) == 90 {
+            std::mem::swap(&mut self.flip_h, &mut self.flip_v);
+        }
         self.rotation = (self.rotation + degrees).rem_euclid(360);
         self.render_rgba = None;
         self.render_rgba_rotation = self.rotation;
-        self.render_scaled = None;
-        self.render_scaled_size = None;
-        self.render_scaled_filter = None;
+        self.render_rgba_flip_h = self.flip_h;
+        self.render_rgba_flip_v = self.flip_v;
         self.render_scaled = None;
         self.render_scaled_size = None;
         self.render_scaled_filter = None;
 
         if self.verbose {
-            debug_log(format!("[DEBUG] rotation: {} degrees", self.rotation));
+            debug_log(format!(
+                "[DEBUG] rotation: {} degrees, flip=({}, {})",
+                self.rotation, self.flip_h, self.flip_v
+            ));
+        }
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn flip_horizontal(&mut self) {
+        self.pause_slideshow();
+        let prev_flip_h = self.flip_h;
+        self.flip_h = !self.flip_h;
+
+        // Flip the cached RGBA buffer in place when it already matches the
+        // previous transform so flipping is zero-allocation on the hot path.
+        if let Some(rgba) = self.render_rgba.as_mut()
+            && self.render_rgba_rotation == self.rotation
+            && self.render_rgba_flip_h == prev_flip_h
+            && self.render_rgba_flip_v == self.flip_v
+        {
+            image::imageops::flip_horizontal_in_place(rgba);
+            self.render_rgba_flip_h = self.flip_h;
+        } else {
+            self.render_rgba = None;
+        }
+        self.render_scaled = None;
+        self.render_scaled_size = None;
+        self.render_scaled_filter = None;
+
+        if self.verbose {
+            debug_log(format!(
+                "[DEBUG] flip horizontal: ({}, {})",
+                self.flip_h, self.flip_v
+            ));
+        }
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn flip_vertical(&mut self) {
+        self.pause_slideshow();
+        let prev_flip_v = self.flip_v;
+        self.flip_v = !self.flip_v;
+
+        if let Some(rgba) = self.render_rgba.as_mut()
+            && self.render_rgba_rotation == self.rotation
+            && self.render_rgba_flip_h == self.flip_h
+            && self.render_rgba_flip_v == prev_flip_v
+        {
+            image::imageops::flip_vertical_in_place(rgba);
+            self.render_rgba_flip_v = self.flip_v;
+        } else {
+            self.render_rgba = None;
+        }
+        self.render_scaled = None;
+        self.render_scaled_size = None;
+        self.render_scaled_filter = None;
+
+        if self.verbose {
+            debug_log(format!(
+                "[DEBUG] flip vertical: ({}, {})",
+                self.flip_h, self.flip_v
+            ));
         }
 
         if let Some(window) = self.window {
@@ -195,5 +319,117 @@ impl App {
         if let Some(window) = self.window {
             window.request_redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, Rgba, RgbaImage};
+    use std::sync::Arc;
+
+    fn sample_2x2() -> DynamicImage {
+        // [A, B]
+        // [C, D]
+        let mut img = RgbaImage::new(2, 2);
+        img.put_pixel(0, 0, Rgba([10, 0, 0, 255])); // A
+        img.put_pixel(1, 0, Rgba([20, 0, 0, 255])); // B
+        img.put_pixel(0, 1, Rgba([30, 0, 0, 255])); // C
+        img.put_pixel(1, 1, Rgba([40, 0, 0, 255])); // D
+        DynamicImage::ImageRgba8(img)
+    }
+
+    fn grid_reds(rgba: &RgbaImage) -> [[u8; 2]; 2] {
+        [
+            [rgba.get_pixel(0, 0)[0], rgba.get_pixel(1, 0)[0]],
+            [rgba.get_pixel(0, 1)[0], rgba.get_pixel(1, 1)[0]],
+        ]
+    }
+
+    #[test]
+    fn apply_view_transform_flips_and_matches_rgba_path() {
+        let img = sample_2x2();
+        for rotation in [0, 90, 180, 270] {
+            for flip_h in [false, true] {
+                for flip_v in [false, true] {
+                    let dyn_rgba = apply_view_transform(&img, rotation, flip_h, flip_v).to_rgba8();
+                    let fast_rgba = apply_view_transform_rgba(&img, rotation, flip_h, flip_v);
+                    assert_eq!(dyn_rgba, fast_rgba);
+                }
+            }
+        }
+
+        assert_eq!(
+            grid_reds(&apply_view_transform_rgba(&img, 0, true, false)),
+            [[20, 10], [40, 30]]
+        );
+        assert_eq!(
+            grid_reds(&apply_view_transform_rgba(&img, 0, false, true)),
+            [[30, 40], [10, 20]]
+        );
+    }
+
+    #[test]
+    fn rotate_after_flip_rotates_the_displayed_image() {
+        let img = sample_2x2();
+        let mut app = App::new();
+        app.image = Some(Arc::new(img.clone()));
+
+        // Flip horizontal: [[20, 10], [40, 30]]
+        app.flip_horizontal();
+        let flipped = apply_view_transform_rgba(&img, app.rotation, app.flip_h, app.flip_v);
+        assert_eq!(grid_reds(&flipped), [[20, 10], [40, 30]]);
+
+        // Rotate 90 CW of [[20, 10], [40, 30]] -> [[40, 20], [30, 10]]
+        app.rotate(90);
+        let rotated = apply_view_transform_rgba(&img, app.rotation, app.flip_h, app.flip_v);
+        assert_eq!(grid_reds(&rotated), [[40, 20], [30, 10]]);
+
+        // Rotate 90 CCW returns to [[20, 10], [40, 30]]
+        app.rotate(-90);
+        let back = apply_view_transform_rgba(&img, app.rotation, app.flip_h, app.flip_v);
+        assert_eq!(grid_reds(&back), [[20, 10], [40, 30]]);
+    }
+
+    #[test]
+    fn flip_reuses_render_rgba_cache_in_place() {
+        let img = sample_2x2();
+        let mut app = App::new();
+        app.image = Some(Arc::new(img.clone()));
+        app.render_rgba = Some(apply_view_transform_rgba(&img, 0, false, false));
+        app.render_rgba_rotation = 0;
+        app.render_rgba_flip_h = false;
+        app.render_rgba_flip_v = false;
+        let ptr_before = app.render_rgba.as_ref().unwrap().as_raw().as_ptr();
+
+        app.flip_horizontal();
+        let cached = app.render_rgba.as_ref().expect("cache should be reused");
+        assert_eq!(cached.as_raw().as_ptr(), ptr_before);
+        assert_eq!(grid_reds(cached), [[20, 10], [40, 30]]);
+        assert!(app.render_rgba_flip_h);
+
+        app.flip_vertical();
+        let cached = app.render_rgba.as_ref().expect("cache should be reused");
+        assert_eq!(cached.as_raw().as_ptr(), ptr_before);
+        assert_eq!(grid_reds(cached), [[40, 30], [20, 10]]);
+        assert!(app.render_rgba_flip_v);
+    }
+
+    #[test]
+    fn reset_view_clears_flips_and_invalidates_scaled_cache() {
+        let img = sample_2x2();
+        let mut app = App::new();
+        app.image = Some(Arc::new(img.clone()));
+        app.flip_horizontal();
+        app.flip_vertical();
+        app.render_scaled = Some(RgbaImage::new(2, 2));
+        app.render_scaled_size = Some((2, 2));
+
+        app.reset_view();
+        assert_eq!(app.rotation, 0);
+        assert!(!app.flip_h);
+        assert!(!app.flip_v);
+        assert!(app.render_scaled.is_none());
+        assert!(app.render_scaled_size.is_none());
     }
 }

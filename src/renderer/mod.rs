@@ -65,20 +65,29 @@ impl App {
         let Some(surface) = self.surface.as_mut() else {
             return;
         };
-        if self.render_rgba.is_none() || self.render_rgba_rotation != self.rotation {
+        if self.render_rgba.is_none()
+            || self.render_rgba_rotation != self.rotation
+            || self.render_rgba_flip_h != self.flip_h
+            || self.render_rgba_flip_v != self.flip_v
+        {
             let Some(image) = self.image.as_ref() else {
                 return;
             };
 
-            let rgba = match self.rotation {
-                90 => image.rotate90().to_rgba8(),
-                180 => image.rotate180().to_rgba8(),
-                270 => image.rotate270().to_rgba8(),
-                _ => image.to_rgba8(),
-            };
+            let rgba = crate::view::apply_view_transform_rgba(
+                image,
+                self.rotation,
+                self.flip_h,
+                self.flip_v,
+            );
 
             self.render_rgba = Some(rgba);
             self.render_rgba_rotation = self.rotation;
+            self.render_rgba_flip_h = self.flip_h;
+            self.render_rgba_flip_v = self.flip_v;
+            self.render_scaled = None;
+            self.render_scaled_size = None;
+            self.render_scaled_filter = None;
 
             if self.verbose {
                 debug_log("[DEBUG] render cache: rebuilt".to_string());
@@ -181,6 +190,12 @@ impl App {
         ));
         lines.push(format!("Zoom: {:.0}%", self.zoom_percent()));
         lines.push(format!("Rotation: {} deg", self.rotation));
+        match (self.flip_h, self.flip_v) {
+            (true, true) => lines.push("Flip: H + V".to_string()),
+            (true, false) => lines.push("Flip: Horizontal".to_string()),
+            (false, true) => lines.push("Flip: Vertical".to_string()),
+            (false, false) => {}
+        }
 
         if self.gif_frames.len() > 1 {
             lines.push(format!("GIF frames: {}", self.gif_frames.len()));
