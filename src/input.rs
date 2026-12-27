@@ -1087,6 +1087,12 @@ impl App {
                     self.toggle_picker();
                 }
             }
+            KeyCode::KeyT => {
+                self.toolbar_visible = !self.toolbar_visible;
+                if let Some(window) = self.window {
+                    window.request_redraw();
+                }
+            }
             KeyCode::KeyB => {
                 if !self.crop_active && !self.arrow_active && !self.picker_active {
                     self.toggle_slideshow();
