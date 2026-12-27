@@ -106,6 +106,27 @@ impl App {
         }
     }
 
+    pub(crate) fn toggle_always_on_top(&mut self) {
+        self.always_on_top = !self.always_on_top;
+        if let Some(window) = self.window {
+            window.set_window_level(if self.always_on_top {
+                winit::window::WindowLevel::AlwaysOnTop
+            } else {
+                winit::window::WindowLevel::Normal
+            });
+            window.request_redraw();
+        }
+        self.show_toast(if self.always_on_top {
+            "Always on top: ON".to_string()
+        } else {
+            "Always on top: OFF".to_string()
+        });
+        self.update_window_title();
+        if self.verbose {
+            debug_log(format!("[DEBUG] always_on_top: {}", self.always_on_top));
+        }
+    }
+
     pub(crate) fn rotate(&mut self, degrees: i32) {
         self.pause_slideshow();
         if degrees.rem_euclid(180) == 90 {

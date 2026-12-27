@@ -185,6 +185,7 @@ struct App {
     drag_last_y: f64,
     verbose: bool,
     fullscreen: bool,
+    always_on_top: bool,
     show_info: bool,
     show_checkerboard: bool,
     gallery_mode: bool,
@@ -278,6 +279,7 @@ impl App {
             drag_last_y: 0.0,
             verbose: false,
             fullscreen: false,
+            always_on_top: false,
             show_info: false,
             show_checkerboard: false,
             gallery_mode: false,
@@ -338,7 +340,11 @@ impl App {
             return;
         };
 
-        let mut title = base.to_string();
+        let mut title = if self.always_on_top {
+            format!("[Top] {base}")
+        } else {
+            base.to_string()
+        };
         if let Some(notice) = &self.update_notice {
             title.push_str(" - ");
             title.push_str(notice);

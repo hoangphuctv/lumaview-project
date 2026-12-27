@@ -1116,6 +1116,11 @@ impl App {
                     self.toggle_picker();
                 }
             }
+            KeyCode::KeyT
+                if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
+            {
+                self.toggle_always_on_top();
+            }
             KeyCode::KeyT => {
                 self.toolbar_visible = !self.toolbar_visible;
                 if let Some(window) = self.window {
