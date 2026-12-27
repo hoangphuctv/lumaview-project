@@ -9,6 +9,52 @@ use super::crossfade::{Crossfade, TransitionEffect};
 /// Background Chrome paints behind a loaded image; transparent pixels show this.
 pub(crate) const IMAGE_BACKGROUND: u32 = 0xe6e6e6;
 
+pub(crate) fn backdrop_pixel(x: i64, y: i64, cell_size: u32, show_checkerboard: bool) -> u32 {
+    if !show_checkerboard {
+        return IMAGE_BACKGROUND;
+    }
+    let cell = cell_size.max(1) as i64;
+    let cx = x.div_euclid(cell);
+    let cy = y.div_euclid(cell);
+    if (cx + cy).rem_euclid(2) == 0 {
+        0xffffff
+    } else {
+        0xcccccc
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn draw_checkerboard(
+    buffer: &mut [u32],
+    width: u32,
+    height: u32,
+    x: i64,
+    y: i64,
+    rect_width: u32,
+    rect_height: u32,
+    cell_size: u32,
+) {
+    if rect_width == 0 || rect_height == 0 {
+        return;
+    }
+    let x0 = x.clamp(0, width as i64) as u32;
+    let y0 = y.clamp(0, height as i64) as u32;
+    let x1 = (x + rect_width as i64).clamp(0, width as i64) as u32;
+    let y1 = (y + rect_height as i64).clamp(0, height as i64) as u32;
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+
+    for py in y0..y1 {
+        let row_start = (py * width) as usize;
+        let local_y = py as i64 - y;
+        for px in x0..x1 {
+            let local_x = px as i64 - x;
+            buffer[row_start + px as usize] = backdrop_pixel(local_x, local_y, cell_size, true);
+        }
+    }
+}
+
 pub(crate) fn draw_rect(
     buffer: &mut [u32],
     width: u32,
@@ -197,6 +243,7 @@ pub(crate) fn draw_crossfade_frame(
     render_scaled: &mut Option<RgbaImage>,
     render_scaled_size: &mut Option<(u32, u32)>,
     render_scaled_filter: &mut Option<image::imageops::FilterType>,
+    show_checkerboard: bool,
     verbose: bool,
 ) {
     let resize_start = Instant::now();
@@ -320,6 +367,7 @@ pub(crate) fn draw_crossfade_frame(
 
     let weight = (progress.clamp(0.0, 1.0) * 256.0).round().clamp(0.0, 256.0) as u32;
     let canvas = 0x202020u32;
+    let cell_size = (12.0 * scale_factor).round().max(4.0) as u32;
 
     for py in union_y0..union_y1 {
         let prev_row = if prev_active && py >= prev_clip.1 && py < prev_clip.3 {
@@ -340,7 +388,13 @@ pub(crate) fn draw_crossfade_frame(
                 for px in prev_clip.0..prev_clip.2 {
                     let sx = (px - prev_offset_x) as usize;
                     let index = (prev_row + sx) * 4;
-                    let from = blend_over(IMAGE_BACKGROUND, &prev_raw[index..index + 4]);
+                    let bg = backdrop_pixel(
+                        px - prev_offset_x,
+                        py - prev_offset_y,
+                        cell_size,
+                        show_checkerboard,
+                    );
+                    let from = blend_over(bg, &prev_raw[index..index + 4]);
                     buffer[dest_row + px as usize] = if is_slide {
                         from
                     } else {
@@ -352,7 +406,13 @@ pub(crate) fn draw_crossfade_frame(
                 for px in current_clip.0..current_clip.2 {
                     let sx = (px - current_offset_x) as usize;
                     let index = (current_row + sx) * 4;
-                    let to = blend_over(IMAGE_BACKGROUND, &new_raw[index..index + 4]);
+                    let bg = backdrop_pixel(
+                        px - current_offset_x,
+                        py - current_offset_y,
+                        cell_size,
+                        show_checkerboard,
+                    );
+                    let to = blend_over(bg, &new_raw[index..index + 4]);
                     buffer[dest_row + px as usize] = if is_slide {
                         to
                     } else {
@@ -367,14 +427,26 @@ pub(crate) fn draw_crossfade_frame(
                     let from = if in_prev {
                         let sx = (px - prev_offset_x) as usize;
                         let index = (prev_row + sx) * 4;
-                        blend_over(IMAGE_BACKGROUND, &prev_raw[index..index + 4])
+                        let bg = backdrop_pixel(
+                            px - prev_offset_x,
+                            py - prev_offset_y,
+                            cell_size,
+                            show_checkerboard,
+                        );
+                        blend_over(bg, &prev_raw[index..index + 4])
                     } else {
                         canvas
                     };
                     let to = if in_current {
                         let sx = (px - current_offset_x) as usize;
                         let index = (current_row + sx) * 4;
-                        blend_over(IMAGE_BACKGROUND, &new_raw[index..index + 4])
+                        let bg = backdrop_pixel(
+                            px - current_offset_x,
+                            py - current_offset_y,
+                            cell_size,
+                            show_checkerboard,
+                        );
+                        blend_over(bg, &new_raw[index..index + 4])
                     } else {
                         canvas
                     };

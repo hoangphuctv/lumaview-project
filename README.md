@@ -21,6 +21,7 @@ Hỗ trợ:
 - Gallery bằng phím `` ` `` với thumbnail chỉ tải trong vùng hiển thị
 - Zoom bằng phím hoặc chuột
 - `Z` / `Ctrl/Cmd+0`: chuyển nhanh giữa kích thước thật 1:1 (100%) và vừa cửa sổ (Fit)
+- `G`: bật/tắt nền caro (checkerboard) để kiểm tra vùng trong suốt của ảnh PNG/WebP/SVG (tự lưu vào cấu hình)
 - Ảnh nhỏ hơn cửa sổ hiển thị đúng kích thước thật (1 pixel ảnh = 1 pixel màn hình), không tự phóng to
 - `I`: hiển thị/ẩn thông tin ảnh trên tiêu đề cửa sổ
 - `R` / `L`: xoay ảnh 90° theo chiều kim đồng hồ / ngược chiều kim đồng hồ
@@ -53,6 +54,7 @@ Phím tắt:
 - `+` / `-`: zoom
 - `0`: reset zoom
 - `Z` / `Ctrl/Cmd+0`: chuyển đổi nhanh giữa kích thước thật 1:1 (100%) và Fit
+- `G`: bật/tắt nền caro trong suốt (checkerboard)
 - `R` / `L`: xoay ảnh
 - `H` / `V`: lật ảnh ngang / dọc
 - `S`: lưu ảnh đã xoay/lật

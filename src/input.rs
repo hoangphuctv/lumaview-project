@@ -1018,6 +1018,20 @@ impl App {
                     self.toggle_actual_size();
                 }
             }
+            KeyCode::KeyG => {
+                if self.crop_active || self.arrow_active {
+                    return;
+                }
+                self.show_checkerboard = !self.show_checkerboard;
+                self.show_toast(if self.show_checkerboard {
+                    "Checkerboard: ON".to_string()
+                } else {
+                    "Checkerboard: OFF".to_string()
+                });
+                if let Some(window) = self.window {
+                    window.request_redraw();
+                }
+            }
             KeyCode::Equal | KeyCode::NumpadAdd => {
                 self.zoom_by(1.25);
             }

@@ -320,6 +320,7 @@ fn crossfade_blends_two_composited_frames() {
         &mut None,
         &mut None,
         false,
+        false,
     );
 
     assert_eq!(buffer[0], 0x202020, "canvas outside both layers");
@@ -363,6 +364,7 @@ fn crossfade_draws_previous_at_its_own_fit_transform() {
         &mut None,
         &mut None,
         &mut None,
+        false,
         false,
     );
 
@@ -417,6 +419,7 @@ fn slide_left_moves_previous_left_and_current_in_from_right() {
         &mut None,
         &mut None,
         false,
+        false,
     );
 
     assert_eq!(buffer[5], 0xff0000, "left half shows outgoing frame");
@@ -461,6 +464,7 @@ fn slide_right_moves_previous_right_and_current_in_from_left() {
         &mut None,
         &mut None,
         false,
+        false,
     );
 
     assert_eq!(buffer[5], 0x0000ff, "left half shows incoming frame");
@@ -486,4 +490,53 @@ fn transition_finish_states() {
     let _ = (CROSSFADE_DURATION, SLIDE_DURATION, Duration::from_millis(1));
     let _ = Instant::now();
     let _ = TransitionEffect::Fade;
+}
+
+#[test]
+fn backdrop_pixel_returns_flat_or_alternating_checkerboard() {
+    use super::{IMAGE_BACKGROUND, backdrop_pixel};
+
+    assert_eq!(backdrop_pixel(0, 0, 8, false), IMAGE_BACKGROUND);
+    assert_eq!(backdrop_pixel(9, 0, 8, false), IMAGE_BACKGROUND);
+    assert_eq!(backdrop_pixel(-5, -5, 8, false), IMAGE_BACKGROUND);
+
+    assert_eq!(backdrop_pixel(0, 0, 4, true), 0xffffff);
+    assert_eq!(backdrop_pixel(3, 3, 4, true), 0xffffff);
+    assert_eq!(backdrop_pixel(4, 0, 4, true), 0xcccccc);
+    assert_eq!(backdrop_pixel(0, 4, 4, true), 0xcccccc);
+    assert_eq!(backdrop_pixel(4, 4, 4, true), 0xffffff);
+
+    // Negative coordinates use div_euclid so tiles alternate cleanly across 0.
+    assert_eq!(backdrop_pixel(-1, 0, 4, true), 0xcccccc);
+    assert_eq!(backdrop_pixel(-4, 0, 4, true), 0xcccccc);
+    assert_eq!(backdrop_pixel(-5, 0, 4, true), 0xffffff);
+    assert_eq!(backdrop_pixel(-1, -1, 4, true), 0xffffff);
+}
+
+#[test]
+fn draw_checkerboard_alternates_tiles_clips_negative_offsets_and_ignores_empty() {
+    use super::draw_checkerboard;
+
+    let mut buffer = vec![0x202020u32; 8 * 8];
+    draw_checkerboard(&mut buffer, 8, 8, 2, 2, 4, 4, 2);
+    let at = |buf: &[u32], x: usize, y: usize| buf[y * 8 + x];
+    assert_eq!(at(&buffer, 0, 0), 0x202020, "outside untouched");
+    assert_eq!(at(&buffer, 2, 2), 0xffffff, "top-left tile light");
+    assert_eq!(at(&buffer, 4, 2), 0xcccccc, "top-right tile dark");
+    assert_eq!(at(&buffer, 2, 4), 0xcccccc, "bottom-left tile dark");
+    assert_eq!(at(&buffer, 4, 4), 0xffffff, "bottom-right tile light");
+
+    // Negative offset clipping should never panic or underflow.
+    let mut clipped = vec![0x202020u32; 8 * 8];
+    draw_checkerboard(&mut clipped, 8, 8, -2, -2, 6, 6, 2);
+    // Screen (0, 0) corresponds to local (2, 2) -> tile (1, 1) -> light.
+    assert_eq!(at(&clipped, 0, 0), 0xffffff);
+    assert_eq!(at(&clipped, 2, 0), 0xcccccc);
+    assert_eq!(at(&clipped, 5, 5), 0x202020, "outside clipped rect untouched");
+
+    // Zero-size rect is a no-op.
+    let mut empty = vec![0x202020u32; 8 * 8];
+    draw_checkerboard(&mut empty, 8, 8, 0, 0, 0, 4, 2);
+    draw_checkerboard(&mut empty, 8, 8, 0, 0, 4, 0, 2);
+    assert!(empty.iter().all(|&pixel| pixel == 0x202020));
 }

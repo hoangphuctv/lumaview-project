@@ -17,8 +17,11 @@ mod toolbar;
 
 #[allow(unused_imports)]
 pub(crate) use crossfade::{CROSSFADE_DURATION, SLIDE_DURATION, Crossfade, TransitionEffect};
+#[cfg(test)]
+pub(crate) use drawing::backdrop_pixel;
 pub(crate) use drawing::{
-    blend_over, draw_crossfade_frame, draw_rect, draw_rgba, resize_rgba, IMAGE_BACKGROUND,
+    blend_over, draw_checkerboard, draw_crossfade_frame, draw_rect, draw_rgba, resize_rgba,
+    IMAGE_BACKGROUND,
 };
 pub(crate) use overlays::{
     draw_arrows_overlay, draw_crop_overlay, draw_info_overlay, draw_rects_overlay, draw_toast,
@@ -135,6 +138,7 @@ impl App {
             self.update_info.is_some(),
             self.update_hover,
             toast_text.as_deref(),
+            self.show_checkerboard,
             self.verbose,
         );
 
@@ -370,6 +374,7 @@ pub(crate) fn render_image(
     update_available: bool,
     update_hovered: bool,
     toast_text: Option<&str>,
+    show_checkerboard: bool,
     verbose: bool,
 ) {
     use std::num::NonZeroU32;
@@ -472,21 +477,36 @@ pub(crate) fn render_image(
             render_scaled,
             render_scaled_size,
             render_scaled_filter,
+            show_checkerboard,
             verbose,
         );
     } else {
-        // Transparent pixels composite over the same light backdrop Chrome uses
-        // for a loaded image, instead of leaking hidden RGB values.
-        draw_rect(
-            &mut buffer,
-            size.width,
-            size.height,
-            offset_x,
-            offset_y,
-            dst_w,
-            dst_h,
-            IMAGE_BACKGROUND,
-        );
+        // Transparent pixels composite over the checkerboard (when enabled) or
+        // the same light backdrop Chrome uses, instead of leaking hidden RGB.
+        if show_checkerboard {
+            let cell_size = (12.0 * scale_factor).round().max(4.0) as u32;
+            draw_checkerboard(
+                &mut buffer,
+                size.width,
+                size.height,
+                offset_x,
+                offset_y,
+                dst_w,
+                dst_h,
+                cell_size,
+            );
+        } else {
+            draw_rect(
+                &mut buffer,
+                size.width,
+                size.height,
+                offset_x,
+                offset_y,
+                dst_w,
+                dst_h,
+                IMAGE_BACKGROUND,
+            );
+        }
 
         if zoom_animating {
             // During smooth zoom, avoid allocating/resizing the entire image.

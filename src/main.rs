@@ -31,6 +31,8 @@ struct Config {
     last_pictures_folder: Option<PathBuf>,
     default_zoom: f64,
     show_info: bool,
+    #[serde(default)]
+    show_checkerboard: bool,
 }
 
 impl Default for Config {
@@ -39,6 +41,7 @@ impl Default for Config {
             last_pictures_folder: None,
             default_zoom: 1.0,
             show_info: false,
+            show_checkerboard: false,
         }
     }
 }
@@ -183,6 +186,7 @@ struct App {
     verbose: bool,
     fullscreen: bool,
     show_info: bool,
+    show_checkerboard: bool,
     gallery_mode: bool,
     gallery_scroll: f64,
     gallery_thumbnails: HashMap<PathBuf, image::RgbaImage>,
@@ -275,6 +279,7 @@ impl App {
             verbose: false,
             fullscreen: false,
             show_info: false,
+            show_checkerboard: false,
             gallery_mode: false,
             gallery_scroll: 0.0,
             gallery_thumbnails: HashMap::new(),
@@ -413,6 +418,7 @@ impl App {
             last_pictures_folder,
             default_zoom: self.target_zoom,
             show_info: self.show_info,
+            show_checkerboard: self.show_checkerboard,
         };
 
         save_config(&config);
@@ -905,6 +911,7 @@ fn main() {
     let mut app = App::new();
     app.verbose = verbose;
     app.show_info = config.show_info;
+    app.show_checkerboard = config.show_checkerboard;
     app.zoom = config.default_zoom.clamp(0.05, 20.0);
     app.target_zoom = app.zoom;
     app.fit_to_window = (app.target_zoom - 1.0).abs() < f64::EPSILON;
