@@ -75,6 +75,37 @@ impl App {
         }
     }
 
+    pub(crate) fn toggle_actual_size(&mut self) {
+        self.pause_slideshow();
+        self.zoom_anchor = None;
+        self.pan_x = 0.0;
+        self.pan_y = 0.0;
+
+        if self.fit_to_window || (self.zoom - 1.0).abs() > 0.01 {
+            self.fit_to_window = false;
+            self.zoom = 1.0;
+            self.target_zoom = 1.0;
+            self.show_toast("Zoom: 100% (Actual size)".to_string());
+        } else {
+            self.fit_to_window = true;
+            self.zoom = 1.0;
+            self.target_zoom = 1.0;
+            self.show_toast("Zoom: Fit".to_string());
+        }
+
+        if self.verbose {
+            debug_log(format!(
+                "[DEBUG] toggle actual size: fit_to_window={}, zoom={:.2}",
+                self.fit_to_window, self.zoom
+            ));
+        }
+
+        self.update_window_title();
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
     pub(crate) fn rotate(&mut self, degrees: i32) {
         self.pause_slideshow();
         if degrees.rem_euclid(180) == 90 {
@@ -431,5 +462,52 @@ mod tests {
         assert!(!app.flip_v);
         assert!(app.render_scaled.is_none());
         assert!(app.render_scaled_size.is_none());
+    }
+
+    #[test]
+    fn toggle_actual_size_switches_between_fit_and_100_percent() {
+        let mut app = App::new();
+        assert!(app.fit_to_window);
+        assert_eq!(app.zoom, 1.0);
+
+        // From Fit -> 100% Actual Size, clearing pan and zoom_anchor.
+        app.pan_x = 42.0;
+        app.pan_y = -18.0;
+        app.zoom_anchor = Some((10.0, 20.0, 5.0, 5.0));
+        app.toggle_actual_size();
+        assert!(!app.fit_to_window);
+        assert_eq!(app.zoom, 1.0);
+        assert_eq!(app.target_zoom, 1.0);
+        assert_eq!(app.pan_x, 0.0);
+        assert_eq!(app.pan_y, 0.0);
+        assert!(app.zoom_anchor.is_none());
+        assert_eq!(
+            app.status_notice.as_deref(),
+            Some("Zoom: 100% (Actual size)")
+        );
+
+        // From 100% Actual Size -> Fit.
+        app.toggle_actual_size();
+        assert!(app.fit_to_window);
+        assert_eq!(app.zoom, 1.0);
+        assert_eq!(app.target_zoom, 1.0);
+        assert_eq!(app.status_notice.as_deref(), Some("Zoom: Fit"));
+
+        // From zoomed (e.g. 250%) -> 100% Actual Size first, then Fit.
+        app.fit_to_window = false;
+        app.zoom = 2.5;
+        app.target_zoom = 2.5;
+        app.toggle_actual_size();
+        assert!(!app.fit_to_window);
+        assert_eq!(app.zoom, 1.0);
+        assert_eq!(app.target_zoom, 1.0);
+        assert_eq!(
+            app.status_notice.as_deref(),
+            Some("Zoom: 100% (Actual size)")
+        );
+
+        app.toggle_actual_size();
+        assert!(app.fit_to_window);
+        assert_eq!(app.status_notice.as_deref(), Some("Zoom: Fit"));
     }
 }

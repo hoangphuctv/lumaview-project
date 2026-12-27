@@ -1000,8 +1000,23 @@ impl App {
                 }
             }
             KeyCode::Space => self.toggle_fullscreen(),
+            KeyCode::Digit0 | KeyCode::Numpad0
+                if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
+            {
+                if !self.crop_active && !self.arrow_active {
+                    self.toggle_actual_size();
+                }
+            }
             KeyCode::Digit0 | KeyCode::Numpad0 => {
                 self.reset_view();
+            }
+            KeyCode::KeyZ
+                if !self.modifiers.state().control_key()
+                    && !self.modifiers.state().super_key() =>
+            {
+                if !self.crop_active && !self.arrow_active {
+                    self.toggle_actual_size();
+                }
             }
             KeyCode::Equal | KeyCode::NumpadAdd => {
                 self.zoom_by(1.25);
