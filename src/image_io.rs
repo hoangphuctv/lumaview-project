@@ -774,6 +774,120 @@ end try"#,
         }
     }
 
+    pub(crate) fn reload_current_image(&mut self) {
+        let Some(current_path) = self.images.get(self.image_index).cloned() else {
+            return;
+        };
+
+        self.pause_slideshow();
+        self.decoded_cache.remove(&current_path);
+        self.decoded_cache_order
+            .retain(|cached| cached != &current_path);
+        self.gallery_thumbnails.remove(&current_path);
+        self.render_rgba = None;
+        self.render_scaled = None;
+        self.render_scaled_size = None;
+        self.render_scaled_filter = None;
+
+        let parent = current_path.parent().unwrap_or_else(|| Path::new("."));
+        let mut refreshed: Vec<PathBuf> = std::fs::read_dir(parent)
+            .into_iter()
+            .flatten()
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file() && is_supported_image_path(path))
+            .collect();
+
+        refreshed.sort_by(|a, b| {
+            a.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase()
+                .cmp(
+                    &b.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .to_lowercase(),
+                )
+        });
+
+        self.images = refreshed;
+        if self.images.is_empty() {
+            self.image_index = 0;
+            self.image = None;
+            self.load_error = None;
+            self.show_toast("No images in folder".to_string());
+            self.update_window_title();
+            if let Some(window) = self.window {
+                window.request_redraw();
+            }
+            return;
+        }
+
+        if let Some(pos) = self.images.iter().position(|path| path == &current_path) {
+            self.image_index = pos;
+        } else {
+            self.image_index = self.image_index.min(self.images.len() - 1);
+        }
+
+        let target = self.images[self.image_index].clone();
+        self.load_image(target.to_string_lossy().as_ref());
+        self.show_toast("Reloaded".to_string());
+
+        if self.verbose {
+            debug_log(format!("[DEBUG] reloaded image: {}", target.display()));
+        }
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
+    pub(crate) fn reveal_current_image(&mut self) {
+        let Some(path) = self.images.get(self.image_index).cloned() else {
+            return;
+        };
+
+        #[cfg(target_os = "macos")]
+        let result = std::process::Command::new("open")
+            .arg("-R")
+            .arg(&path)
+            .spawn();
+
+        #[cfg(target_os = "windows")]
+        let result = std::process::Command::new("explorer")
+            .arg(format!("/select,{}", path.display()))
+            .spawn();
+
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let result = {
+            let dir = path.parent().unwrap_or_else(|| Path::new("."));
+            std::process::Command::new("xdg-open").arg(dir).spawn()
+        };
+
+        match result {
+            Ok(_) => {
+                self.show_toast("Opened file location".to_string());
+                if self.verbose {
+                    debug_log(format!("[DEBUG] revealed in file manager: {}", path.display()));
+                }
+            }
+            Err(error) => {
+                self.show_toast(format!("Reveal failed: {error}"));
+                if self.verbose {
+                    debug_log(format!(
+                        "[DEBUG] reveal in file manager failed: {}: {error}",
+                        path.display()
+                    ));
+                }
+            }
+        }
+
+        if let Some(window) = self.window {
+            window.request_redraw();
+        }
+    }
+
     /// Saves a metadata-free copy next to the original without re-encoding.
     pub(crate) fn save_clean_copy(&mut self) {
         let Some(source) = self.images.get(self.image_index).cloned() else {

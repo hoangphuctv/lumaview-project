@@ -1080,11 +1080,29 @@ impl App {
                 }
                 self.flip_vertical();
             }
+            KeyCode::F5 => {
+                if !self.crop_active && !self.arrow_active {
+                    self.reload_current_image();
+                }
+            }
+            KeyCode::KeyR
+                if self.modifiers.state().control_key() || self.modifiers.state().super_key() =>
+            {
+                if !self.crop_active && !self.arrow_active {
+                    self.reload_current_image();
+                }
+            }
             KeyCode::KeyR => {
                 if self.crop_active || self.arrow_active {
                     return;
                 }
                 self.rotate(90);
+            }
+            KeyCode::KeyO => {
+                if self.crop_active || self.arrow_active {
+                    return;
+                }
+                self.reveal_current_image();
             }
             KeyCode::KeyL => {
                 if self.crop_active || self.arrow_active {
