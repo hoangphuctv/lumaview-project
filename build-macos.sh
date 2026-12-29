@@ -232,4 +232,7 @@ if [[ "$IS_RELEASE" == "true" ]]; then
       --generate-notes
   fi
   echo "[SUCCESS] DMG uploaded successfully to release $GH_RELEASE_TAG."
+else
+  echo "[WARNING] Local build only — DMG was not uploaded to GitHub Releases."
+  echo "[WARNING] To release, run: ./build-macos.sh release"
 fi
